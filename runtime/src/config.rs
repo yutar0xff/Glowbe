@@ -9,33 +9,34 @@ pub struct Config {
     pub output: Output,
     pub server: Server,
     #[serde(default)]
-    pub modes: Modes,
+    pub ingest: Ingest,
     #[serde(default)]
     pub assets: Assets,
     #[serde(default)]
     pub audio: Audio,
-}
-
-#[derive(Debug, Clone, Deserialize, Default)]
-pub struct Audio {
-    /// Optional PipeWire node.name to capture on startup.
     #[serde(default)]
-    pub default_input: Option<String>,
-    /// Analysis / visualizer update hint (Hz). Reserved for future throttling.
-    #[allow(dead_code)]
-    #[serde(default = "default_analysis_hz")]
-    pub analysis_hz: u32,
-}
-
-fn default_analysis_hz() -> u32 {
-    60
+    pub defaults: Defaults,
 }
 
 #[derive(Debug, Clone, Deserialize)]
 pub struct Output {
+    #[serde(default = "default_udp_port")]
     pub udp_port: u16,
     #[serde(default = "default_status_port")]
     pub status_port: u16,
+}
+
+impl Default for Output {
+    fn default() -> Self {
+        Self {
+            udp_port: default_udp_port(),
+            status_port: default_status_port(),
+        }
+    }
+}
+
+fn default_udp_port() -> u16 {
+    49152
 }
 
 fn default_status_port() -> u16 {
@@ -44,47 +45,112 @@ fn default_status_port() -> u16 {
 
 #[derive(Debug, Clone, Deserialize)]
 pub struct Server {
+    #[serde(default = "default_bind")]
     pub bind: String,
+}
+
+impl Default for Server {
+    fn default() -> Self {
+        Self {
+            bind: default_bind(),
+        }
+    }
+}
+
+fn default_bind() -> String {
+    "0.0.0.0:8748".into()
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct Ingest {
+    #[serde(default = "default_udp_stream_port")]
+    pub udp_stream_port: u16,
+    #[serde(default = "default_osc_port")]
+    pub osc_port: u16,
+    #[serde(default = "default_osc_enabled")]
+    pub osc_enabled: bool,
+}
+
+impl Default for Ingest {
+    fn default() -> Self {
+        Self {
+            udp_stream_port: default_udp_stream_port(),
+            osc_port: default_osc_port(),
+            osc_enabled: default_osc_enabled(),
+        }
+    }
+}
+
+fn default_udp_stream_port() -> u16 {
+    49160
+}
+
+fn default_osc_port() -> u16 {
+    9000
+}
+
+fn default_osc_enabled() -> bool {
+    true
 }
 
 #[derive(Debug, Clone, Deserialize, Default)]
 pub struct Assets {
-    /// Directory containing `<layout_id>.meta.json` etc. Relative paths are from cwd.
     #[serde(default)]
     pub compiled_dir: Option<String>,
-    /// Directory containing generated clip directories. Relative paths are from cwd.
     #[serde(default)]
-    pub clips_dir: Option<String>,
-    /// Directory containing source media entities. Relative paths are from cwd.
+    pub media_library_dir: Option<String>,
     #[serde(default)]
-    pub sources_dir: Option<String>,
-    /// Staging for `POST /api/v1/media/upload` before convert. Relative paths are from cwd.
-    #[serde(default)]
-    pub uploads_dir: Option<String>,
-    /// Persistent device registry JSON. Default: `assets/devices.json` under repo root.
+    pub themes_dir: Option<String>,
     #[serde(default)]
     pub devices_path: Option<String>,
-    /// TTF used by text mode glyph rasterization. Default: `assets/text/NotoSansJP.ttf` under repo root.
     #[serde(default)]
     pub text_font_path: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
-pub struct Modes {
-    #[serde(default = "default_mode")]
-    pub default: String,
+pub struct Audio {
+    #[serde(default)]
+    pub default_input: Option<String>,
+    #[serde(default = "default_analysis_hz")]
+    pub analysis_hz: u32,
 }
 
-fn default_mode() -> String {
-    "idle".into()
-}
-
-impl Default for Modes {
+impl Default for Audio {
     fn default() -> Self {
         Self {
-            default: default_mode(),
+            default_input: None,
+            analysis_hz: default_analysis_hz(),
         }
     }
+}
+
+fn default_analysis_hz() -> u32 {
+    60
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct Defaults {
+    #[serde(default = "default_theme")]
+    pub theme: String,
+    #[serde(default = "default_agent_state")]
+    pub agent_state: String,
+}
+
+impl Default for Defaults {
+    fn default() -> Self {
+        Self {
+            theme: default_theme(),
+            agent_state: default_agent_state(),
+        }
+    }
+}
+
+fn default_theme() -> String {
+    "agent".into()
+}
+
+fn default_agent_state() -> String {
+    "idle".into()
 }
 
 pub fn load(path: &Path) -> Result<Config> {
@@ -107,21 +173,28 @@ bind = "0.0.0.0:8748"
 "#;
         let cfg: Config = toml::from_str(raw).unwrap();
         assert_eq!(cfg.output.udp_port, 49152);
-        assert_eq!(cfg.modes.default, "idle");
+        assert_eq!(cfg.ingest.osc_port, 9000);
+        assert_eq!(cfg.ingest.udp_stream_port, 49160);
+        assert_eq!(cfg.defaults.theme, "agent");
     }
 
     #[test]
-    fn unknown_device_section_is_ignored() {
-        // Old configs may still contain [device]; serde ignores unknown tables.
+    fn ignores_retired_asset_dir_keys() {
         let raw = r#"
-[device]
-esp_ip = "192.168.0.1"
-layout_id = "geodesic-2v-60"
 [output]
 udp_port = 49152
 [server]
 bind = "0.0.0.0:8748"
+[assets]
+clips_dir = "assets/clips"
+sources_dir = "assets/sources"
+uploads_dir = "assets/uploads"
+media_library_dir = "assets/media_library"
 "#;
-        assert!(toml::from_str::<Config>(raw).is_ok());
+        let cfg: Config = toml::from_str(raw).unwrap();
+        assert_eq!(
+            cfg.assets.media_library_dir.as_deref(),
+            Some("assets/media_library")
+        );
     }
 }

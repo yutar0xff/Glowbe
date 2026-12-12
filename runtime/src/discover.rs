@@ -73,12 +73,18 @@ impl Drop for DaemonGuard {
 
 /// Blocking: first resolved IPv4 + service port, or `None` after timeout.
 pub fn glowbe_udp_first_ipv4() -> Option<SocketAddr> {
-    browse_glowbe(Duration::from_secs(12), BrowseMode::First).into_iter().next().map(|s| s.addr)
+    browse_glowbe(Duration::from_secs(12), BrowseMode::First)
+        .into_iter()
+        .next()
+        .map(|s| s.addr)
 }
 
 /// Blocking: service matching `hostname` (`.local` optional), or `None` after timeout.
 pub fn glowbe_udp_by_hostname(hostname: &str, timeout: Duration) -> Option<SocketAddr> {
-    browse_glowbe(timeout, BrowseMode::MatchHostname(hostname)).into_iter().next().map(|s| s.addr)
+    browse_glowbe(timeout, BrowseMode::MatchHostname(hostname))
+        .into_iter()
+        .next()
+        .map(|s| s.addr)
 }
 
 /// Blocking: all resolved `_glowbe._udp` services within `timeout`.
@@ -131,9 +137,9 @@ fn browse_glowbe(timeout: Duration, mode: BrowseMode<'_>) -> Vec<GlowbeService> 
                 match mode {
                     BrowseMode::First if !by_host.is_empty() => break,
                     BrowseMode::MatchHostname(want)
-                        if by_host.values().any(|s| {
-                            crate::devices::mdns_hosts_match(&s.hostname, want)
-                        }) =>
+                        if by_host
+                            .values()
+                            .any(|s| crate::devices::mdns_hosts_match(&s.hostname, want)) =>
                     {
                         break;
                     }

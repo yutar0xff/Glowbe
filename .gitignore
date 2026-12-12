@@ -9,6 +9,7 @@ dist/
 assets/uploads/
 assets/clips/
 assets/sequences/
+assets/media_library/
 assets/layouts/user/
 assets/sources/
 assets/compiled/custom-*
