@@ -55,18 +55,14 @@ https://zenn.dev/yutar0xff/articles/5795aef5f19e7f
 
 ## 機能
 
-### リアルタイム制御
+### リアルタイム & AI エージェント制御 (Glowbe v2)
 
-**Glowbe Studio**（Web UI）から **スマホやタブレット** でも操作でき、各種モード切替、インタラクティブエフェクト、Mateモードの表情変更など **リアルタイム制御** が可能です。
-
-### モード
-
-- Idle : 消灯
-- Loop : 動画など、あらかじめ登録したコンテンツのループ再生
-- Interactive : Glowbe Studio 上でインタラクティブに操作できるエフェクト
-- Mate : 相棒のように表情を表示
-- Text : 電光掲示板のように任意のテキストを表示
-- Audio Visualizer : タブ音声キャプチャ（またはホストマイク）を Runtime に送り、球面シーン（Aurora / Orbital / Impact）で LED 連動
+- **MCP ネイティブ統合 (`POST /mcp` / stdio)**: Claude・Antigravity・Cursor などの AI エージェントから直接、感情表現・思考状態・シェーダー生成・キャンバス描画・スナップショット PNG による視覚自己検証が可能（[`docs/MCP.md`](docs/MCP.md)）。
+- **パラメトリック SDF Agent アバター**: 16 種類の連続感情表現、10 パレット（無背景パレット含む）、2 次バネ物理、視線追従（Eye-lead / Head-follow）、自律モーション（Living Idle）、瞬き・呼吸・SignalBus 連動リップシンクに対応（[`docs/AVATAR.md`](docs/AVATAR.md)）。
+- **Spherical Shader DSL (`L2 Code-as-Light`)**: Rust 内蔵の安全なバイトコード VM による 3D 球面シェーダー実行＋6 種の組み込みプリセット（[`docs/SHADER_DSL.md`](docs/SHADER_DSL.md)）。
+- **非排他レイヤーコンポジタ & クイック FX / Cue**: 複数の表現（Solid / Gradient / Avatar / Shader / Canvas / Text / Clip / AudioViz / Stream / FX）を Z 順 Linear RGB で同時合成。
+- **外部連携**: REST `/v2/*`, WebSocket `/v2/ws` (`JSON-RPC 2.0` + `GB2B` バイナリ), OSC (`:9000`), ローカル UDP ストリーム (`:49160`), `glowbe-ctl` CLI（[`protocol/control-v2.md`](protocol/control-v2.md)）。
+- **Glowbe Studio v2（Web UI）**: 60fps ライブ 3D 球面ビューポート、Persona & AI・Layers & Cues・Shader Lab・Canvas & Media・Devices タブ、クリップ管理、Chain Profile エディタを搭載。
 
 ### Chain profile エディタ
 
@@ -74,26 +70,21 @@ https://zenn.dev/yutar0xff/articles/5795aef5f19e7f
 
 ## 技術仕様
 
-試作機の **15panels**（`icosahedron-15`、225 LED）版と本番機の **60panels**（`geodesic-2v-60`、1260 LED）の2つのバリエーションがあります。
+試作機の **15panels**（`icosahedron-15`、225 LED）版と本番機の **60panels**（`geodesic-2v-60`、1260 LED）の2つのバリエーションに加え、物理デバイスなしでも動作する **Virtual** 球体デバイスに対応しています。
 
 ### システム構成
 
-LAN 上で **Glowbe Studio**、**Runtime**、**Glowbe 本体の ESP** が連携する **2 ノード構成**です（制御ホスト側に Studio と Runtime、実機側に ESP）。
-
-- **Glowbe Studio** ↔ **Runtime**: HTTP / WebSocket
-- **Runtime** ↔ **Glowbe 本体の ESP**: UDP
-
-**Glowbe Studio** は Vite + React、**Runtime** は Rust で実装しています。
-
-ソフトウェア（Runtime + Web UI）、ESP32 ファームウェア、基板・筐体データすべてをこのリポジトリで公開しています。
-
 ```
-[Browser] Glowbe Studio  ── HTTP / WebSocket ──►  Runtime (Rust)
-                                                      │
-                                                     UDP
-                                                      ▼
-                                               Glowbe 本体 (ESP)
+AI Agents (MCP) / CLI (`glowbe-ctl`) / OSC / UDP ──┐
+                                                  ▼
+[Browser] Glowbe Studio v2 ── /v2 (HTTP/WS/GB2B) ─► glowbe-runtime (Rust)
+                                                        │ Wire v2 (UDP :49152 / :49153)
+                                                        ▼
+                                                 Glowbe 本体 (ESP32) / Virtual Sphere
 ```
+
+- **Glowbe Studio v2** は Vite + React + R3F、**Runtime** は Rust で実装しています。
+- ソフトウェア（Runtime + CLI + Web UI）、ESP32 ファームウェア v2、基板・筐体データすべてをこのリポジトリで公開しています。
 
 ## リポジトリ構成
 
@@ -113,11 +104,15 @@ LAN 上で **Glowbe Studio**、**Runtime**、**Glowbe 本体の ESP** が連携�
 | ドキュメント | 内容 |
 |-------------|------|
 | [はじめに](docs/GETTING_STARTED.md) | ビルド・フラッシュ・起動 |
-| [アーキテクチャ](docs/ARCHITECTURE.md) | システム設計 |
-| [リリース概要](docs/STATUS.md) | 本リリースの機能一覧 |
+| [アーキテクチャ](docs/ARCHITECTURE.md) | Glowbe v2 システム設計 |
+| [機能一覧](docs/STATUS.md) | コンポーネントと機能概要 |
+| [MCP 連携](docs/MCP.md) | AI エージェント向け MCP サーバ・ツール仕様 |
+| [アバター & AI 表現](docs/AVATAR.md) | Agent SDF 表情・AI 状態 |
+| [Shader DSL](docs/SHADER_DSL.md) | 球面シェーダー言語・プリセット |
+| [制御プロトコル v2](protocol/control-v2.md) | REST / WS (`GB2B`) / OSC / CLI |
+| [Wire プロトコル v2](protocol/wire-v2.md) | ESP32 バイナリ UDP 仕様・センサ拡張 |
 | [開発メモ](docs/DEV.md) | ローカル開発の注意 |
 | [環境変数](docs/ENV.md) | Web / デプロイ設定 |
-| [Mate モード](docs/MATE.md) | 球面顔レンダラ |
 | [ハードウェア](hardware/README.md) | PCB・3D プリント |
 
 ## 制作者
@@ -210,18 +205,14 @@ https://zenn.dev/yutar0xff/articles/5795aef5f19e7f
 
 ## Features
 
-### Real-time control
+### Real-time & AI-Native Control (Glowbe v2)
 
-From **Glowbe Studio** (web UI), you can control Glowbe from a **phone or tablet** — switch modes, run interactive effects, change Mate expressions, and more with **real-time control**.
-
-### Modes
-
-- Idle: lights off
-- Loop: loop playback of pre-registered content such as video clips
-- Interactive: effects you control interactively in Glowbe Studio
-- Mate: companion-style facial expressions
-- Text: display arbitrary text like an LED ticker
-- Audio Visualizer: tab-audio capture (or optional host mic) feeds spherical LED scenes
+- **Native MCP Server (`POST /mcp` / stdio)**: AI agents (Claude, Antigravity, Cursor) can directly drive expressions, agent states, shaders, spherical vector canvases, and inspect visual output via `glowbe_get_snapshot` PNGs ([`docs/MCP.md`](docs/MCP.md)).
+- **Parametric SDF Agent Avatar**: 16 continuous facial emotions, 10 palettes (including no-background modes), 2nd-order spring physics, eye-lead / head-follow gaze, Living Idle motion, autonomous blinking/breathing, and SignalBus viseme lip-sync ([`docs/AVATAR.md`](docs/AVATAR.md)).
+- **Spherical Shader DSL (`L2 Code-as-Light`)**: Embedded pure-Rust safe bytecode VM for seamless 3D spherical shaders with 6 built-in presets ([`docs/SHADER_DSL.md`](docs/SHADER_DSL.md)).
+- **Non-Exclusive Z-Order Compositor**: Blend `solid`, `gradient`, `avatar`, `shader`, `canvas`, `text`, `clip`, `audioViz`, `stream`, and `fx` layers concurrently in Linear RGB.
+- **Open Interfaces**: REST `/v2/*`, WebSocket `/v2/ws` (`JSON-RPC 2.0` + `GB2B` binary), OSC (`:9000`), UDP Ingest (`:49160`), and `glowbe-ctl` CLI ([`protocol/control-v2.md`](protocol/control-v2.md)).
+- **Glowbe Studio v2 (Web UI)**: Live 60fps `GB2B` 3D sphere viewport, tap-to-FX / tap-to-lookAt, non-exclusive Persona / Layers / Shader Lab / Canvas & Media / Devices tabs, Clip manager, and Chain Profile editor.
 
 ### Chain profile editor
 
@@ -229,26 +220,21 @@ Edit complex LED wiring and layout in the editor. After assembling the hardware,
 
 ## Technical specs
 
-Two variants: a prototype **15panels** (`icosahedron-15`, 225 LEDs) and a production **60panels** (`geodesic-2v-60`, 1260 LEDs).
+Two hardware variants—prototype **15panels** (`icosahedron-15`, 225 LEDs) and production **60panels** (`geodesic-2v-60`, 1260 LEDs)—plus headless **Virtual** sphere devices for local development and AI simulation.
 
 ### System architecture
 
-On your LAN, **Glowbe Studio**, **Runtime**, and the **ESP on the Glowbe unit** work together in a **two-node setup** (Studio and Runtime on the control host, ESP on the device).
-
-- **Glowbe Studio** ↔ **Runtime**: HTTP / WebSocket
-- **Runtime** ↔ **ESP on the Glowbe unit**: UDP
-
-**Glowbe Studio** is built with Vite + React; **Runtime** is built with Rust.
-
-All software (Runtime + web UI), ESP32 firmware, and PCB / enclosure data are published in this repository.
-
 ```
-[Browser] Glowbe Studio  ── HTTP / WebSocket ──►  Runtime (Rust)
-                                                      │
-                                                     UDP
-                                                      ▼
-                                               Glowbe unit (ESP)
+AI Agents (MCP) / CLI (`glowbe-ctl`) / OSC / UDP ──┐
+                                                  ▼
+[Browser] Glowbe Studio v2 ── /v2 (HTTP/WS/GB2B) ─► glowbe-runtime (Rust)
+                                                        │ Wire v2 (UDP :49152 / :49153)
+                                                        ▼
+                                                 Glowbe unit (ESP32) / Virtual Sphere
 ```
+
+**Glowbe Studio v2** is built with Vite + React + R3F; **Runtime** and `glowbe-ctl` are built in Rust.
+All software (Runtime + CLI + Web UI), ESP32 firmware v2, and PCB / enclosure data are published in this repository.
 
 ## Repository layout
 
@@ -268,11 +254,15 @@ All software (Runtime + web UI), ESP32 firmware, and PCB / enclosure data are pu
 | Document | Contents |
 |----------|----------|
 | [Getting started](docs/GETTING_STARTED.md) | Build, flash, and run |
-| [Architecture](docs/ARCHITECTURE.md) | System design |
-| [Release overview](docs/STATUS.md) | Features in this release |
+| [Architecture](docs/ARCHITECTURE.md) | Glowbe v2 system design |
+| [Status & Features](docs/STATUS.md) | Component & feature summary |
+| [MCP Guide](docs/MCP.md) | AI agent MCP server & tools |
+| [Avatar & AI State](docs/AVATAR.md) | Agent SDF expressions & states |
+| [Shader DSL](docs/SHADER_DSL.md) | Spherical shader syntax & presets |
+| [Control Protocol v2](protocol/control-v2.md) | REST / WS (`GB2B`) / OSC / CLI |
+| [Wire Protocol v2](protocol/wire-v2.md) | ESP32 binary UDP & sensor extension |
 | [Development notes](docs/DEV.md) | Local dev tips |
 | [Environment variables](docs/ENV.md) | Web / deploy config |
-| [Mate mode](docs/MATE.md) | Spherical face renderer |
 | [Hardware](hardware/README.md) | PCB & 3D print |
 
 ## Author
