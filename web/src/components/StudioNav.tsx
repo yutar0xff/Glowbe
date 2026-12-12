@@ -3,8 +3,8 @@ import { cn } from '@/lib/utils'
 
 const NAV_LINKS = [
   { label: 'Studio', path: '/' },
-  { label: 'Clip editor', path: '/clips' },
-  { label: 'LED chain profile editor', path: '/chain-profiles' },
+  { label: 'Developer / Pro', path: '/dev' },
+  { label: 'LED Chain Profiles', path: '/dev/chain-profiles' },
 ] as const
 
 function isActive(path: string, current: string): boolean {

@@ -21,7 +21,8 @@ import {
   unitDirYUpToUv,
   uvToUnitDirYUp,
 } from '@/lib/layout-uv-geometry'
-import type { TapUvHighlight } from '@/components/LayoutUvMap'
+
+export type TapUvHighlight = { id: string; u: number; v: number; t0: number; uSphere?: number }
 
 /** LED (u,v) を単位球へ射影。クリック用シェルと干渉しないよう法線方向にわずかにオフセット。 */
 const LED_SURFACE_OFFSET = 1.0 + 1e-3
@@ -491,9 +492,10 @@ function Scene({
   const hitSphereRef = useRef<THREE.Mesh>(null)
 
   useLayoutEffect(() => {
-    bridge.current.hitMesh = hitSphereRef.current
+    const b = bridge.current
+    b.hitMesh = hitSphereRef.current
     return () => {
-      bridge.current.hitMesh = null
+      b.hitMesh = null
     }
   }, [bridge])
 
@@ -573,6 +575,8 @@ export function LayoutUvSphereCanvas({
   className,
   liveLedRgb,
   hint,
+  fillContainer,
+  hideDistanceBar,
 }: {
   /** Primary layout LEDs (may be null when only overlay presets are shown). */
   uv: LayoutUvResponse | null
@@ -587,6 +591,8 @@ export function LayoutUvSphereCanvas({
   /** Raw RGB per LED (`leds.length * 3`). When set, each sphere instance uses these colors. */
   liveLedRgb?: Uint8Array | null
   hint?: string
+  fillContainer?: boolean
+  hideDistanceBar?: boolean
 }) {
   const [orbitRadius, setOrbitRadius] = useState(() => clampOrbitRadius(DEFAULT_SPHERE_ORBIT_R))
 
@@ -599,7 +605,8 @@ export function LayoutUvSphereCanvas({
   return (
     <div
       className={cn(
-        'touch-none flex flex-col overflow-hidden rounded-xl border border-border bg-[#0a0a0f] select-none',
+        'touch-none flex flex-col overflow-hidden bg-[#05070b] select-none',
+        fillContainer ? 'h-full w-full' : 'rounded-xl border border-border',
         disabled && 'pointer-events-none opacity-50',
         className,
       )}
@@ -607,9 +614,17 @@ export function LayoutUvSphereCanvas({
       aria-label="LED layout on sphere"
       onContextMenu={(e) => e.preventDefault()}
     >
-      <div className="relative h-[min(62vw,620px)] w-full min-h-[380px] md:min-h-[460px] lg:min-h-[500px]">
+      <div
+        className={cn(
+          'relative min-w-0 w-full overflow-hidden',
+          fillContainer
+            ? 'min-h-0 flex-1'
+            : 'h-[min(62vw,620px)] min-h-[380px] md:min-h-[460px] lg:min-h-[500px]',
+        )}
+      >
         <Canvas
           className="absolute inset-0 block h-full w-full"
+          resize={{ scroll: false, debounce: { scroll: 50, resize: 0 } }}
           camera={{
             position: (() => {
               // 正面から仰角 20° 上に構え、上から見下ろす初期アングル。
@@ -642,31 +657,38 @@ export function LayoutUvSphereCanvas({
           </Suspense>
         </Canvas>
 
-        <div className="pointer-events-none absolute inset-x-0 bottom-14 z-[5] flex justify-center">
-          <span className="rounded bg-background/55 px-2 py-0.5 text-[10px] font-medium text-muted-foreground">
+        <div
+          className={cn(
+            'pointer-events-none absolute inset-x-0 z-[5] flex justify-center',
+            fillContainer ? 'top-2.5' : 'bottom-14',
+          )}
+        >
+          <span className="rounded-full border border-white/10 bg-black/55 px-2.5 py-0.5 text-[10px] font-medium text-white/70 backdrop-blur-sm">
             {hint ?? 'Drag to orbit · extra finger tap for pulse'}
           </span>
         </div>
       </div>
-      <div className="flex items-center gap-3 border-t border-border/60 px-3 py-2">
-        <Label htmlFor="sphere-orbit-r" className="w-24 shrink-0 text-xs font-medium">
-          Distance
-        </Label>
-        <Slider
-          id="sphere-orbit-r"
-          className="flex-1"
-          disabled={disabled}
-          min={Math.round(SPHERE_ORBIT_MIN_R * 100)}
-          max={Math.round(SPHERE_ORBIT_MAX_R * 100)}
-          step={4}
-          value={[Math.round(orbitRadius * 100)]}
-          onValueChange={(v) => setOrbitRadius(clampOrbitRadius((v[0] ?? SPHERE_ORBIT_MIN_R * 100) / 100))}
-          aria-label="Camera distance for 3D sphere"
-        />
-        <span className="w-11 shrink-0 text-right text-xs tabular-nums text-muted-foreground">
-          {orbitRadius.toFixed(2)}
-        </span>
-      </div>
+      {!hideDistanceBar && (
+        <div className="flex items-center gap-3 border-t border-border/60 px-3 py-2">
+          <Label htmlFor="sphere-orbit-r" className="w-24 shrink-0 text-xs font-medium">
+            Distance
+          </Label>
+          <Slider
+            id="sphere-orbit-r"
+            className="flex-1"
+            disabled={disabled}
+            min={Math.round(SPHERE_ORBIT_MIN_R * 100)}
+            max={Math.round(SPHERE_ORBIT_MAX_R * 100)}
+            step={4}
+            value={[Math.round(orbitRadius * 100)]}
+            onValueChange={(v) => setOrbitRadius(clampOrbitRadius((v[0] ?? SPHERE_ORBIT_MIN_R * 100) / 100))}
+            aria-label="Camera distance for 3D sphere"
+          />
+          <span className="w-11 shrink-0 text-right text-xs tabular-nums text-muted-foreground">
+            {orbitRadius.toFixed(2)}
+          </span>
+        </div>
+      )}
     </div>
   )
 }
