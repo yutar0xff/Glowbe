@@ -193,12 +193,9 @@ pub fn build_agent_state_cue(args: &SetAgentStateArgs, owner: &str) -> CueSpec {
                 AgentStateKind::Speaking => {
                     (AvatarEmotion::Happy, AvatarPalette::Cobalt, 0.75, 2.0)
                 }
-                AgentStateKind::Waiting => (
-                    AvatarEmotion::ExpectantOrProud(),
-                    AvatarPalette::Amber,
-                    0.45,
-                    3.0,
-                ),
+                AgentStateKind::Waiting => {
+                    (AvatarEmotion::Curious, AvatarPalette::Amber, 0.45, 3.0)
+                }
                 AgentStateKind::Success => (AvatarEmotion::Excited, AvatarPalette::Mint, 0.90, 5.0),
                 AgentStateKind::Warning => {
                     (AvatarEmotion::Suspicious, AvatarPalette::Amber, 0.75, 0.0)
@@ -270,39 +267,7 @@ pub fn build_agent_state_cue(args: &SetAgentStateArgs, owner: &str) -> CueSpec {
                 args.state,
                 AgentStateKind::Thinking | AgentStateKind::Working | AgentStateKind::Waiting
             ) {
-                let status_source = if let Some(prog) = args.progress {
-                    let ring_col = match args.state {
-                        AgentStateKind::Thinking => "#a855f7",
-                        AgentStateKind::Working => "#38bdf8",
-                        _ => "#f59e0b",
-                    };
-                    LayerSource::Canvas(CanvasConfig {
-                        background: None,
-                        background_alpha: 0.0,
-                        primitives: vec![CanvasPrimitive::ProgressRing {
-                            pitch_deg: 64.0,
-                            progress: prog,
-                            thickness_deg: 8.0,
-                            active_color: ring_col.into(),
-                            track_color: Some("#334155".into()),
-                            start_yaw_deg: 0.0,
-                        }],
-                    })
-                } else {
-                    let (r, g, b) = match args.state {
-                        AgentStateKind::Thinking => (0.42, 0.14, 1.0),
-                        AgentStateKind::Working => (0.04, 0.58, 1.0),
-                        _ => (1.0, 0.48, 0.03),
-                    };
-                    LayerSource::Shader(ShaderConfig {
-                        code: format!(
-                            "let band = smoothstep(0.16, 0.0, abs(el - 1.12));\n\
-                             let wave = 0.42 + 0.58 * (0.5 + 0.5 * sin(az * 2.0 - t * 3.8));\n\
-                             vec3({r:.3}, {g:.3}, {b:.3}) * band * wave"
-                        ),
-                        params: [0.0; 8],
-                    })
-                };
+                let status_source = build_status_ring_source(args.state, args.progress);
                 steps.push(CueStep {
                     at_ms: 0,
                     action: CueAction::UpsertLayer(LayerUpsert {
@@ -616,13 +581,179 @@ pub fn build_notify_cue(
     }
 }
 
-trait ExpectantHelper {
-    #[allow(non_snake_case)]
-    fn ExpectantOrProud() -> AvatarEmotion;
+struct SpinnerStyle {
+    rgb: [f32; 3],
+    speed: f32,
+    wobble: f32,
+    arc_base: f32,
+    arc_amp: f32,
+    track: f32,
 }
 
-impl ExpectantHelper for AvatarEmotion {
-    fn ExpectantOrProud() -> AvatarEmotion {
-        AvatarEmotion::Curious
+fn build_status_ring_source(state: AgentStateKind, progress: Option<f32>) -> LayerSource {
+    if let Some(prog) = progress {
+        let ring_col = match state {
+            AgentStateKind::Thinking => "#a855f7",
+            AgentStateKind::Working => "#38bdf8",
+            _ => "#f59e0b",
+        };
+        return LayerSource::Canvas(CanvasConfig {
+            background: None,
+            background_alpha: 0.0,
+            primitives: vec![CanvasPrimitive::ProgressRing {
+                pitch_deg: 64.0,
+                progress: prog,
+                thickness_deg: 8.0,
+                active_color: ring_col.into(),
+                track_color: Some("#334155".into()),
+                start_yaw_deg: 0.0,
+            }],
+        });
+    }
+
+    let style = match state {
+        AgentStateKind::Thinking => SpinnerStyle {
+            rgb: [0.48, 0.16, 1.00],
+            speed: 0.72,
+            wobble: 0.14,
+            arc_base: 0.34,
+            arc_amp: 0.14,
+            track: 0.08,
+        },
+        AgentStateKind::Working => SpinnerStyle {
+            rgb: [0.04, 0.64, 1.00],
+            speed: 1.05,
+            wobble: 0.06,
+            arc_base: 0.36,
+            arc_amp: 0.08,
+            track: 0.08,
+        },
+        _ => SpinnerStyle {
+            rgb: [1.00, 0.50, 0.04],
+            speed: 0.42,
+            wobble: 0.04,
+            arc_base: 0.28,
+            arc_amp: 0.06,
+            track: 0.09,
+        },
+    };
+    let [r, g, b] = style.rgb;
+    let code = format!(
+        "let band = smoothstep(0.16, 0.02, abs(el - 1.12));\n\
+         let spin = t * {speed:.3} + {wobble:.3} * sin(t * 2.2);\n\
+         let p = az / tau + spin;\n\
+         let delta = p - floor(p);\n\
+         let arc_len = {arc_base:.3} + {arc_amp:.3} * sin(t * 2.2);\n\
+         let arc = smoothstep(0.0, 0.035, delta) * smoothstep(arc_len, 0.035, delta);\n\
+         let head = smoothstep(0.0, 0.030, delta) * smoothstep(0.12, 0.030, delta);\n\
+         let col = mix(vec3({r:.3}, {g:.3}, {b:.3}), vec3(1.0, 1.0, 1.0), head * 0.50);\n\
+         col * band * ({track:.3} + 1.15 * arc)",
+        speed = style.speed,
+        wobble = style.wobble,
+        arc_base = style.arc_base,
+        arc_amp = style.arc_amp,
+        track = style.track,
+    );
+    // Material-style orbiting comet arc with bright leading head and faint guide track.
+    LayerSource::Shader(ShaderConfig {
+        code,
+        params: [0.0; 8],
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::geometry::SphereGeometry;
+    use crate::signals::SignalSnapshot;
+    use crate::sources::shader::{compile_shader, render_shader};
+    use std::path::PathBuf;
+
+    #[test]
+    fn status_ring_spinner_compiles_and_rotates_for_thinking_working_waiting() {
+        let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../assets/compiled");
+        let geom = SphereGeometry::load(&dir, "geodesic-2v-60", 0.0).unwrap();
+        let signals = SignalSnapshot::default();
+        let mut buf0 = vec![[0.0f32; 4]; geom.led_count];
+        let mut buf1 = vec![[0.0f32; 4]; geom.led_count];
+
+        for state in [
+            AgentStateKind::Thinking,
+            AgentStateKind::Working,
+            AgentStateKind::Waiting,
+        ] {
+            let cue = build_agent_state_cue(
+                &SetAgentStateArgs {
+                    state,
+                    theme: Some(AgentTheme::Agent),
+                    palette: None,
+                    message: None,
+                    progress: None,
+                    ttl_ms: None,
+                },
+                "test",
+            );
+            let shader_cfg = cue
+                .steps
+                .iter()
+                .find_map(|s| match &s.action {
+                    CueAction::UpsertLayer(l) if l.id == "agent.status_ring" => match &l.source {
+                        LayerSource::Shader(cfg) => Some(cfg),
+                        _ => None,
+                    },
+                    _ => None,
+                })
+                .expect("agent.status_ring shader layer present");
+
+            let compiled = compile_shader(&shader_cfg.code).expect("ring shader compiles");
+            render_shader(
+                &compiled,
+                &shader_cfg.params,
+                &geom,
+                &signals,
+                0.0,
+                &mut buf0,
+            );
+            render_shader(
+                &compiled,
+                &shader_cfg.params,
+                &geom,
+                &signals,
+                0.35,
+                &mut buf1,
+            );
+
+            let lum = |p: &[f32; 4]| p[0] + p[1] + p[2];
+            let (idx0, peak0) = buf0
+                .iter()
+                .enumerate()
+                .max_by(|a, b| lum(a.1).total_cmp(&lum(b.1)))
+                .unwrap();
+            let (idx1, peak1) = buf1
+                .iter()
+                .enumerate()
+                .max_by(|a, b| lum(a.1).total_cmp(&lum(b.1)))
+                .unwrap();
+
+            assert!(lum(peak0) > 0.5, "{state:?} peak0 too dim: {}", lum(peak0));
+            assert!(lum(peak1) > 0.5, "{state:?} peak1 too dim: {}", lum(peak1));
+
+            let mut crown_lums: Vec<f32> = geom
+                .az_el
+                .iter()
+                .enumerate()
+                .filter(|(_, [_, el])| (*el - 1.12).abs() < 0.14)
+                .map(|(i, _)| lum(&buf0[i]))
+                .collect();
+            crown_lums.sort_by(f32::total_cmp);
+            let median_crown = crown_lums[crown_lums.len() / 2];
+            assert!(
+                lum(peak0) > median_crown * 3.0,
+                "{state:?} ring lacks localized spinner contrast: peak={}, median={}",
+                lum(peak0),
+                median_crown
+            );
+            assert_ne!(idx0, idx1, "{state:?} spinner did not rotate over time");
+        }
     }
 }
