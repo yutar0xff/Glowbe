@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Arduino.h>
+#include <cstring>
 #include <freertos/FreeRTOS.h>
 #include <freertos/queue.h>
 
@@ -12,37 +13,50 @@
 
 namespace glowbe::frame_queue {
 
+struct FrameSlot {
+  uint8_t format;
+  uint8_t brightness;
+  uint8_t flags;
+  uint32_t timestamp_us;
+  alignas(4) uint8_t data[static_cast<size_t>(GLOWBE_LED_COUNT) * 3U];
+};
+
 class Queue {
  public:
-  static constexpr size_t kRgbBytes = static_cast<size_t>(GLOWBE_LED_COUNT) * 3U;
-
   bool init() {
     if (queue_ != nullptr) {
       return true;
     }
-    queue_ = xQueueCreateStatic(GLOWBE_FRAME_QUEUE_DEPTH, kRgbBytes, storage_, &control_);
+    queue_ = xQueueCreateStatic(GLOWBE_FRAME_QUEUE_DEPTH, sizeof(FrameSlot), storage_, &control_);
     return queue_ != nullptr;
   }
 
-  void push(const uint8_t* rgb) {
-    if (queue_ == nullptr) {
+  void push(uint8_t format, uint8_t brightness, uint8_t flags, uint32_t timestamp_us,
+            const uint8_t* payload, size_t len) {
+    if (queue_ == nullptr || len > sizeof(scratch_.data)) {
       return;
     }
-    if (xQueueSend(queue_, rgb, 0) != pdTRUE) {
-      if (xQueueReceive(queue_, scratch_, 0) == pdTRUE) {
+    scratch_.format = format;
+    scratch_.brightness = brightness;
+    scratch_.flags = flags;
+    scratch_.timestamp_us = timestamp_us;
+    memcpy(scratch_.data, payload, len);
+
+    if (xQueueSend(queue_, &scratch_, 0) != pdTRUE) {
+      if (xQueueReceive(queue_, &drop_tmp_, 0) == pdTRUE) {
         queue_drops_++;
       }
-      if (xQueueSend(queue_, rgb, 0) != pdTRUE) {
+      if (xQueueSend(queue_, &scratch_, 0) != pdTRUE) {
         queue_drops_++;
       }
     }
   }
 
-  bool pop(uint8_t* rgb, TickType_t wait_ticks) {
+  bool pop(FrameSlot& out, TickType_t wait_ticks) {
     if (queue_ == nullptr) {
       return false;
     }
-    return xQueueReceive(queue_, rgb, wait_ticks) == pdTRUE;
+    return xQueueReceive(queue_, &out, wait_ticks) == pdTRUE;
   }
 
   void reset() {
@@ -50,7 +64,7 @@ class Queue {
       queue_drops_ = 0;
       return;
     }
-    while (xQueueReceive(queue_, scratch_, 0) == pdTRUE) {
+    while (xQueueReceive(queue_, &drop_tmp_, 0) == pdTRUE) {
     }
     queue_drops_ = 0;
   }
@@ -60,8 +74,9 @@ class Queue {
  private:
   QueueHandle_t queue_ = nullptr;
   StaticQueue_t control_ = {};
-  alignas(4) uint8_t storage_[GLOWBE_FRAME_QUEUE_DEPTH * kRgbBytes] = {};
-  alignas(4) uint8_t scratch_[kRgbBytes] = {};
+  alignas(4) uint8_t storage_[GLOWBE_FRAME_QUEUE_DEPTH * sizeof(FrameSlot)] = {};
+  FrameSlot scratch_ = {};
+  FrameSlot drop_tmp_ = {};
   volatile uint32_t queue_drops_ = 0;
 };
 

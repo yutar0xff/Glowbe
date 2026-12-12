@@ -5,22 +5,17 @@
 
 namespace glowbe::local {
 
-/// True while Runtime has requested onboard playlist (LOCAL playout=1).
+constexpr uint8_t kModeStream = 0;
+constexpr uint8_t kModeAmbientOrb = 1;
+constexpr uint8_t kModeRainbowSweep = 2;
+
 bool active();
-
-/// Called from UDP task when a LOCAL message arrives.
-void setActive(bool playout);
-
-/// Master brightness from Runtime LOCAL (0–255 linear). Applies while playout is active.
+uint8_t mode();
+void setMode(uint8_t new_mode);
 void setBrightnessU8(uint8_t brightness_u8);
-
-/// Fill `rgb` (led_count*3) for the current playlist time. Call ~120 fps while active.
+uint8_t brightnessU8();
 void renderFrame(uint8_t* rgb, uint16_t led_count, uint32_t now_ms);
-
-/// Reset playlist clock (on enter local mode).
-void resetPlaylist(uint32_t now_ms);
-
-/// Frames rendered while local playout is active (for serial diag).
+void resetClock(uint32_t now_ms);
 uint32_t framesRendered();
 
 }  // namespace glowbe::local
