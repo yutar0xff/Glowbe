@@ -28,28 +28,23 @@ static const uint16_t kSrgbToLinear16[256] = {
   57105, 57646, 58190, 58737, 59287, 59840, 60396, 60955, 61517, 62082, 62650, 63221, 63795, 64372, 64952, 65535
 };
 
-/// Flicker-free Correlated Spatial Dithering + Adaptive Low-Light Density Boost + ABL.
+/// Flicker-free Correlated 100%-Density Spatial Dithering + Dynamic Current Limiter (ABL).
 ///
 /// Instead of temporal ΣΔ toggling across frames (which creates visible 15-55 Hz beats on
-/// 800 kHz WS2812B LEDs), this pipeline:
+/// 800 kHz WS2812B LEDs) or low-light spatial thinning (which leaves dark gaps between lit LEDs):
 /// 1. Converts calibrated sRGB inputs to 16-bit linear light via `kSrgbToLinear16`.
 /// 2. Caps per-pixel duty at indoor-friendly `kMaxPixelDuty` (80/255 = 2x static `40/255` cap on
-///    60panels) so max brightness is comfortable without washing out dark themes.
+///    60panels) so low brightness levels retain finer hardware PWM granularity.
 /// 3. Computes total frame channel energy and applies a uniform, hue-preserving Dynamic Current
 ///    Limiter (ABL) scaling factor whenever total draw would exceed `GLOWBE_MAX_CURRENT_MA`.
-/// 4. Applies Adaptive Low-Light Spatial Density Boost when pixel peak < `kFidelityFloorQ8` (6
-///    PWM steps): concentrates light onto 25-100% of LEDs at up to 4x higher PWM so total frame
-///    brightness and current remain unchanged with 0 Hz flicker while preserving accurate multi-
-///    channel R:G:B theme hues.
-/// 5. Quantizes R, G, B with ONE shared per-LED golden-ratio spatial threshold (`led_hash_[led]`)
-///    so stray single-color R/G/B speckle is eliminated.
+/// 4. Quantizes R, G, B at 100% LED density with ONE shared per-LED golden-ratio spatial threshold
+///    (`led_hash_[led]`), limiting neighbor differences to at most 1 PWM step with zero chromatic
+///    speckle and 0 Hz temporal flicker.
 template <size_t LedCount>
 class SpatialAblDither {
  public:
   static constexpr uint32_t kMaxPixelDuty =
       (kGlowbeLedBrightness > 80U) ? static_cast<uint32_t>(kGlowbeLedBrightness) : 80U;
-  static constexpr uint32_t kFidelityFloorQ8 = 6U << 8;  // Target >= 6 PWM steps on lit LEDs
-  static constexpr uint32_t kMinDensityQ8 = 64U;         // Min 25% LED density (up to 4x boost)
   static constexpr uint32_t kMaxChannelSum =
       (kGlowbeMaxCurrentMa * 3U * 255U) / kGlowbeLedWhiteMa;
 
@@ -110,37 +105,10 @@ class SpatialAblDither {
         b_q8 = static_cast<uint32_t>((static_cast<uint64_t>(b_q8) * abl_scale_q16) >> 16);
       }
 
-      const uint32_t peak_q8 =
-          (r_q8 >= g_q8) ? ((r_q8 >= b_q8) ? r_q8 : b_q8) : ((g_q8 >= b_q8) ? g_q8 : b_q8);
-      if (peak_q8 == 0U) {
-        out_rgb888[o3] = 0U;
-        out_rgb888[o3 + 1U] = 0U;
-        out_rgb888[o3 + 2U] = 0U;
-        continue;
-      }
-
       const uint32_t h = static_cast<uint32_t>(led_hash_[led]);
-      if (peak_q8 < kFidelityFloorQ8) {
-        uint32_t prob_q8 = (peak_q8 * 256U) / kFidelityFloorQ8;
-        if (prob_q8 < kMinDensityQ8) {
-          prob_q8 = kMinDensityQ8;
-        }
-        if (h >= prob_q8) {
-          out_rgb888[o3] = 0U;
-          out_rgb888[o3 + 1U] = 0U;
-          out_rgb888[o3 + 2U] = 0U;
-          continue;
-        }
-        const uint32_t inv_prob_q16 = (256UL << 16) / prob_q8;
-        const uint32_t h2 = (h * inv_prob_q16) >> 16;
-        out_rgb888[o3] = quantizeChannel((r_q8 * inv_prob_q16) >> 16, h2);
-        out_rgb888[o3 + 1U] = quantizeChannel((g_q8 * inv_prob_q16) >> 16, h2);
-        out_rgb888[o3 + 2U] = quantizeChannel((b_q8 * inv_prob_q16) >> 16, h2);
-      } else {
-        out_rgb888[o3] = quantizeChannel(r_q8, h);
-        out_rgb888[o3 + 1U] = quantizeChannel(g_q8, h);
-        out_rgb888[o3 + 2U] = quantizeChannel(b_q8, h);
-      }
+      out_rgb888[o3] = quantizeChannel(r_q8, h);
+      out_rgb888[o3 + 1U] = quantizeChannel(g_q8, h);
+      out_rgb888[o3 + 2U] = quantizeChannel(b_q8, h);
     }
   }
 
