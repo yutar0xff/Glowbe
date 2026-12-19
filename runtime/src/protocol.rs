@@ -30,7 +30,7 @@ use crate::sources::LayerSource;
 ///   - `0x03` C->S `AUDIO_PCM`: mono f32 LE samples
 ///   - `0x04` C->S `SIGNAL_BATCH`: count(u16), repeated { name_len(u8), name, f32 LE }
 ///   - `0x81` S->C `PREVIEW_FRAME`: seq(u32 LE), led_count(u16 LE), RGB888
-pub const GB2B_MAGIC: [u8; 4] = [b'G', b'B', b'2', b'B'];
+pub const GB2B_MAGIC: [u8; 4] = *b"GB2B";
 pub const GB2B_STREAM_EQUIRECT: u8 = 0x01;
 pub const GB2B_STREAM_LED_RGB: u8 = 0x02;
 pub const GB2B_AUDIO_PCM: u8 = 0x03;
@@ -575,8 +575,8 @@ pub fn handle_gb2b_packet(
         GB2B_AUDIO_PCM => {
             let pcm_bytes = &data[5..];
             let mut samples = Vec::with_capacity(pcm_bytes.len() / 4);
-            for chunk in pcm_bytes.chunks_exact(4) {
-                let s = f32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]);
+            for &chunk in pcm_bytes.as_chunks::<4>().0 {
+                let s = f32::from_le_bytes(chunk);
                 if s.is_finite() {
                     samples.push(s.clamp(-1.0, 1.0));
                 }

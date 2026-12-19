@@ -216,7 +216,7 @@ pub fn format_hex_rgb(rgb: [u8; 3]) -> String {
 pub fn encode_rgb888_to_rgb565(rgb888: &[u8], out: &mut Vec<u8>) {
     out.clear();
     out.reserve((rgb888.len() / 3) * 2);
-    for px in rgb888.chunks_exact(3) {
+    for px in rgb888.as_chunks::<3>().0 {
         let r5 = (px[0] as u16) >> 3;
         let g6 = (px[1] as u16) >> 2;
         let b5 = (px[2] as u16) >> 3;
@@ -229,8 +229,8 @@ pub fn encode_rgb888_to_rgb565(rgb888: &[u8], out: &mut Vec<u8>) {
 pub fn decode_rgb565_to_rgb888(rgb565: &[u8], out: &mut Vec<u8>) {
     out.clear();
     out.reserve((rgb565.len() / 2) * 3);
-    for px in rgb565.chunks_exact(2) {
-        let v = u16::from_le_bytes([px[0], px[1]]);
+    for &px in rgb565.as_chunks::<2>().0 {
+        let v = u16::from_le_bytes(px);
         let r5 = ((v >> 11) & 0x1f) as u8;
         let g6 = ((v >> 5) & 0x3f) as u8;
         let b5 = (v & 0x1f) as u8;
