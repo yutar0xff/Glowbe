@@ -9,8 +9,8 @@ Glowbe v2 replaces the legacy pixel-atlas Mate renderer with a continuous, param
 - **Autonomous Life**: Continuous breathing modulation, randomized blink intervals, idle micro-gaze saccades, and subtle cheek blush.
 - **Voice / Viseme Synchronization**: Reads `audio.voice` and `agent.speaking` from SignalBus to animate a responsive rounded pill mouth in real time.
 
-## 16 Parametric Emotions
-`neutral`, `attentive`, `surprised`, `excited`, `happy`, `laughing`, `angry`, `sad`, `scared`, `suspicious`, `confused`, `curious`, `proud`, `shy`, `unimpressed`, `sleepy`
+## 15 Parametric Emotions
+`neutral`, `surprised`, `excited`, `happy`, `laughing`, `love`, `angry`, `sad`, `scared`, `suspicious`, `confused`, `proud`, `shy`, `unimpressed`, `sleepy`
 
 ## 10 Palettes
 `cobalt`, `obsidian`, `ember`, `mint`, `violet`, `amber`, `coral`, `void`, `mono`, `neon`
@@ -20,13 +20,13 @@ Translates agent lifecycle phases into layered scenes & cues (`theme`: `"agent"`
 
 | State | Behavior (Agent Theme) | Behavior (Orb Theme) |
 | :--- | :--- | :--- |
-| `idle` | Calm breathing neutral face + horizon gradient | Serene `ocean-calm` ambient shader |
-| `listening` | Attentive wide eyes + acoustic pulse aura | Voice-reactive orb ring |
-| `thinking` | Asymmetric curious/thinking pose + orbital swirl + glancing gaze | `thinking-vortex` shader |
-| `working` | Focused pose + latitude progress ring | Progress + spinning shader aura |
-| `speaking` | Happy expressive face with SignalBus viseme mouth | `audio-nebula` speech glow |
-| `waiting` | Attentive blinking wait indicator | Gentle amber pulse |
-| `success` | Proud/excited smile + emerald expanding ring pulse | Emerald flash + aurora glow |
-| `warning` | Confused/suspicious look + amber ring | Amber caution ring |
-| `error` | Scared/sad brow + crimson alert flash | Crimson alert pulse |
-| `sleeping` | Sleepy/closed eyes + dimmed cool night aura | Deep dim night gradient |
+| `idle` | Calm breathing `neutral` face (`cobalt`) + subtle aura | Serene `ocean-calm` ambient shader |
+| `listening` | `neutral` face (`mint`, slight upward gaze) + periodic sonar pulse + acoustic aura | Voice-reactive orb ring |
+| `thinking` | `neutral` face (`violet`) + `thinkTilt` head tilt + 360° crown halo + glancing gaze | `thinking-vortex` shader |
+| `working` | `neutral` face (`cobalt`, slight downward gaze) + latitude progress ring / crown halo | Progress + spinning shader aura |
+| `speaking` | `happy` expressive face (`cobalt`) with SignalBus viseme mouth | `audio-nebula` speech glow |
+| `waiting` | `neutral` face (`amber`) + calm blinking wait crown halo | Gentle amber pulse |
+| `success` | `excited` smile (`mint`) + `victoryOrbit` + emerald expanding ring pulse | Emerald flash + aurora glow |
+| `warning` | `suspicious` look (`amber`) + amber ring | Amber caution ring |
+| `error` | `scared` expression (`ember`) + `glitchJump` + crimson alert flash | Crimson alert pulse |
+| `sleeping` | `sleepy` closed eyes (`obsidian`) + dimmed cool night aura | Deep dim night gradient |

@@ -207,6 +207,11 @@ impl AppState {
             }
         }
         for h in &handles {
+            if h.learned_uid().as_deref() == Some(uid) {
+                return Some(Arc::clone(h));
+            }
+        }
+        for h in &handles {
             let rec = h.record_snapshot();
             if rec.esp_ip_host() == Some(ip) {
                 return Some(Arc::clone(h));

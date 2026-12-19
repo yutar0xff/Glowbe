@@ -1,7 +1,7 @@
 //! Procedural spherical AI agent avatar renderer.
 //!
 //! Features:
-//! - 16 continuous parametric emotions with asymmetric eye poses & head attitudes
+//! - 15 continuous parametric emotions with asymmetric eye poses & head attitudes
 //! - 2nd-order damped spring physics (natural overshoot & Disney eye-lead / head-follow)
 //! - Autonomous life: phase-continuous breathing, randomized natural blinking, idle micro-gaze
 //! - Resolution-adaptive SDF rendering with guaranteed crescent stroke visibility on sparse LED spheres
@@ -20,17 +20,16 @@ use crate::signals::SignalSnapshot;
 pub enum AvatarEmotion {
     #[default]
     Neutral,
-    Attentive,
     Surprised,
     Excited,
     Happy,
     Laughing,
+    Love,
     Angry,
     Sad,
     Scared,
     Suspicious,
     Confused,
-    Curious,
     Proud,
     Shy,
     Unimpressed,
@@ -38,19 +37,18 @@ pub enum AvatarEmotion {
 }
 
 impl AvatarEmotion {
-    pub const ALL: [Self; 16] = [
+    pub const ALL: [Self; 15] = [
         Self::Neutral,
-        Self::Attentive,
         Self::Surprised,
         Self::Excited,
         Self::Happy,
         Self::Laughing,
+        Self::Love,
         Self::Angry,
         Self::Sad,
         Self::Scared,
         Self::Suspicious,
         Self::Confused,
-        Self::Curious,
         Self::Proud,
         Self::Shy,
         Self::Unimpressed,
@@ -60,17 +58,16 @@ impl AvatarEmotion {
     pub fn parse(s: &str) -> Option<Self> {
         match s.trim().to_ascii_lowercase().as_str() {
             "neutral" => Some(Self::Neutral),
-            "attentive" | "alert" => Some(Self::Attentive),
             "surprised" | "shocked" => Some(Self::Surprised),
             "excited" | "joy" => Some(Self::Excited),
             "happy" | "smile" => Some(Self::Happy),
             "laughing" | "laugh" => Some(Self::Laughing),
+            "love" | "lovestruck" | "heart" | "hearts" => Some(Self::Love),
             "angry" | "mad" => Some(Self::Angry),
             "sad" => Some(Self::Sad),
             "scared" | "fear" => Some(Self::Scared),
             "suspicious" | "skeptical" => Some(Self::Suspicious),
             "confused" => Some(Self::Confused),
-            "curious" => Some(Self::Curious),
             "proud" | "smug" => Some(Self::Proud),
             "shy" | "bashful" => Some(Self::Shy),
             "unimpressed" | "bored" | "deadpan" => Some(Self::Unimpressed),
@@ -82,17 +79,16 @@ impl AvatarEmotion {
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Neutral => "neutral",
-            Self::Attentive => "attentive",
             Self::Surprised => "surprised",
             Self::Excited => "excited",
             Self::Happy => "happy",
             Self::Laughing => "laughing",
+            Self::Love => "love",
             Self::Angry => "angry",
             Self::Sad => "sad",
             Self::Scared => "scared",
             Self::Suspicious => "suspicious",
             Self::Confused => "confused",
-            Self::Curious => "curious",
             Self::Proud => "proud",
             Self::Shy => "shy",
             Self::Unimpressed => "unimpressed",
@@ -233,6 +229,16 @@ impl AvatarPalette {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub enum AvatarBehavior {
+    #[default]
+    Normal,
+    ThinkTilt,
+    GlitchJump,
+    VictoryOrbit,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AvatarConfig {
@@ -240,6 +246,8 @@ pub struct AvatarConfig {
     pub emotion: AvatarEmotion,
     #[serde(default)]
     pub palette: AvatarPalette,
+    #[serde(default)]
+    pub behavior: AvatarBehavior,
     #[serde(default)]
     pub body_color: Option<String>,
     #[serde(default)]
@@ -260,7 +268,7 @@ pub struct AvatarConfig {
     pub auto_blink: bool,
     #[serde(default = "default_true")]
     pub auto_gaze: bool,
-    /// Spontaneous curiosity saccades & micro-expressions during idle
+    /// Spontaneous gaze saccades & micro-expressions during idle
     #[serde(default = "default_true")]
     pub living_idle: bool,
     #[serde(default)]
@@ -300,6 +308,7 @@ impl Default for AvatarConfig {
         Self {
             emotion: AvatarEmotion::Neutral,
             palette: AvatarPalette::Cobalt,
+            behavior: AvatarBehavior::Normal,
             body_color: None,
             eye_color: None,
             aura_color: None,
@@ -322,6 +331,9 @@ impl Default for AvatarConfig {
 }
 
 /// Parametric eye shape in normalized face plane `[-1, 1]^2`.
+const STAR_GOLD_RGB: [f32; 3] = [1.0, 0.82, 0.14];
+const HEART_PINK_RGB: [f32; 3] = [1.0, 0.06, 0.24];
+
 #[derive(Debug, Clone, Copy)]
 struct EyeParams {
     x: f32,
@@ -345,6 +357,10 @@ struct EyeParams {
     glow: f32,
     /// Optional dark pupil cutout radius scale (`0.0` = no cutout, `>0` = hollow/shocked pupil)
     pupil_scale: f32,
+    /// Blend toward a filled diamond-star eye (0 = regular eye, 1 = star)
+    diamond_star: f32,
+    /// Blend toward a filled pink heart eye (0 = regular eye, 1 = heart)
+    heart_eye: f32,
 }
 
 impl EyeParams {
@@ -363,6 +379,8 @@ impl EyeParams {
             tilt: 0.0,
             glow: 1.0,
             pupil_scale: 0.0,
+            diamond_star: 0.0,
+            heart_eye: 0.0,
         }
     }
 
@@ -371,6 +389,21 @@ impl EyeParams {
         self.upper_slant = -self.upper_slant;
         self.tilt = -self.tilt;
         self
+    }
+
+    fn apply_scale(&mut self, scale: Option<[f32; 2]>) {
+        if let Some([sx, sy]) = scale {
+            self.w *= sx.clamp(0.3, 2.0);
+            self.h *= sy.clamp(0.1, 2.0);
+        }
+    }
+
+    /// Apply blink to regular/arc eyes; diamond-star and heart eyes squash in `eval_eye` instead.
+    fn apply_blink(&mut self, blink_close: f32) {
+        if self.diamond_star < 0.5 && self.heart_eye < 0.5 {
+            self.arc_blend = (self.arc_blend + blink_close * 0.85).clamp(0.0, 1.0);
+            self.arc_curve *= 1.0 - blink_close * 0.85;
+        }
     }
 
     fn lerp(a: Self, b: Self, t: f32) -> Self {
@@ -389,6 +422,8 @@ impl EyeParams {
             tilt: l(a.tilt, b.tilt),
             glow: l(a.glow, b.glow),
             pupil_scale: l(a.pupil_scale, b.pupil_scale),
+            diamond_star: l(a.diamond_star, b.diamond_star),
+            heart_eye: l(a.heart_eye, b.heart_eye),
         }
     }
 }
@@ -452,26 +487,6 @@ fn pose_for_emotion(emotion: AvatarEmotion) -> FacePose {
 
     match emotion {
         AvatarEmotion::Neutral => base,
-        AvatarEmotion::Attentive => FacePose {
-            left: EyeParams {
-                w: 0.22,
-                h: 0.31,
-                roundness: 0.74,
-                glow: 1.12,
-                ..std_l
-            },
-            right: EyeParams {
-                w: 0.22,
-                h: 0.31,
-                roundness: 0.74,
-                glow: 1.12,
-                ..std_r
-            },
-            head_pitch_deg: 4.0,
-            spring_omega: 18.0,
-            spring_zeta: 0.72,
-            ..base
-        },
         AvatarEmotion::Surprised => FacePose {
             left: EyeParams {
                 x: -0.41,
@@ -503,29 +518,29 @@ fn pose_for_emotion(emotion: AvatarEmotion) -> FacePose {
         AvatarEmotion::Excited => FacePose {
             left: EyeParams {
                 y: 0.15,
-                w: 0.24,
-                h: 0.33,
+                w: 0.26,
+                h: 0.30,
                 roundness: 0.85,
-                lower_lid: 0.28,
-                glow: 1.25,
+                glow: 1.30,
+                diamond_star: 1.0,
                 ..std_l
             },
             right: EyeParams {
                 y: 0.15,
-                w: 0.24,
-                h: 0.33,
+                w: 0.26,
+                h: 0.30,
                 roundness: 0.85,
-                lower_lid: 0.28,
-                glow: 1.25,
+                glow: 1.30,
+                diamond_star: 1.0,
                 ..std_r
             },
-            cheek_glow: 0.65,
-            bounce_amp: 0.045,
+            cheek_glow: 0.0,
+            bounce_amp: 0.0,
             breath_period: 2.5,
-            mouth_curve: 0.85,
-            mouth_open: 0.32,
+            mouth_curve: 0.0,
+            mouth_open: 0.0,
             mouth_width: 0.30,
-            sparkle_weight: 1.0,
+            sparkle_weight: 0.0,
             spring_omega: 20.0,
             spring_zeta: 0.58,
             ..base
@@ -550,7 +565,7 @@ fn pose_for_emotion(emotion: AvatarEmotion) -> FacePose {
                 ..std_r
             },
             cheek_glow: 0.78,
-            bounce_amp: 0.018,
+            bounce_amp: 0.0,
             mouth_curve: 0.75,
             mouth_width: 0.26,
             spring_omega: 15.0,
@@ -587,6 +602,39 @@ fn pose_for_emotion(emotion: AvatarEmotion) -> FacePose {
             spring_zeta: 0.56,
             ..base
         },
+        AvatarEmotion::Love => FacePose {
+            left: EyeParams {
+                x: -0.43,
+                y: 0.16,
+                w: 0.28,
+                h: 0.28,
+                roundness: 0.85,
+                glow: 1.26,
+                heart_eye: 1.0,
+                ..std_l
+            },
+            right: EyeParams {
+                x: 0.43,
+                y: 0.16,
+                w: 0.28,
+                h: 0.28,
+                roundness: 0.85,
+                glow: 1.26,
+                heart_eye: 1.0,
+                ..std_r
+            },
+            head_pitch_deg: -6.0,
+            head_roll_deg: 0.0,
+            cheek_glow: 0.0,
+            bounce_amp: 0.0,
+            breath_period: 3.0,
+            mouth_curve: 0.85,
+            mouth_open: 0.0,
+            mouth_width: 0.24,
+            spring_omega: 16.0,
+            spring_zeta: 0.64,
+            ..base
+        },
         AvatarEmotion::Angry => {
             let l = EyeParams {
                 x: -0.39,
@@ -618,14 +666,15 @@ fn pose_for_emotion(emotion: AvatarEmotion) -> FacePose {
         AvatarEmotion::Sad => {
             let l = EyeParams {
                 x: -0.41,
-                y: 0.03,
-                w: 0.22,
-                h: 0.24,
-                roundness: 0.80,
-                upper_lid: 0.38,
-                upper_slant: -0.48, // outward droop `/ \`
-                lower_lid: 0.10,
-                glow: 0.78,
+                y: 0.04,
+                w: 0.25,
+                h: 0.25,
+                roundness: 0.90,
+                upper_lid: 0.44,
+                upper_slant: -0.58, // outward droop `/ \`
+                lower_lid: 0.14,
+                tilt: 0.22,
+                glow: 0.80,
                 ..std_l
             };
             FacePose {
@@ -670,84 +719,59 @@ fn pose_for_emotion(emotion: AvatarEmotion) -> FacePose {
                 ..base
             }
         }
-        AvatarEmotion::Suspicious => FacePose {
-            left: EyeParams {
-                y: 0.10,
-                w: 0.24,
-                h: 0.20,
-                roundness: 0.34,
-                upper_lid: 0.60,
-                lower_lid: 0.24,
-                upper_slant: 0.12,
+        AvatarEmotion::Suspicious => {
+            let l = EyeParams {
+                y: 0.11,
+                w: 0.25,
+                h: 0.19,
+                roundness: 0.28,
+                upper_lid: 0.58,
+                lower_lid: 0.18,
+                upper_slant: 0.08,
+                glow: 1.05,
                 ..std_l
-            },
-            right: EyeParams {
-                y: 0.14,
-                w: 0.22,
-                h: 0.27,
-                roundness: 0.58,
-                upper_lid: 0.24,
-                upper_slant: -0.08,
-                ..std_r
-            },
-            head_yaw_deg: 10.0,
-            head_roll_deg: -5.0,
-            mouth_curve: -0.10,
-            mouth_width: 0.22,
-            spring_omega: 12.0,
-            spring_zeta: 0.85,
-            ..base
-        },
+            };
+            FacePose {
+                left: l,
+                right: l.mirror_right(),
+                head_yaw_deg: 12.0,
+                head_roll_deg: -4.0,
+                mouth_curve: -0.26,
+                mouth_width: 0.24,
+                spring_omega: 12.0,
+                spring_zeta: 0.85,
+                ..base
+            }
+        }
         AvatarEmotion::Confused => FacePose {
             left: EyeParams {
-                y: 0.15,
-                w: 0.24,
-                h: 0.30,
-                roundness: 0.85,
-                ..std_l
-            },
-            right: EyeParams {
-                y: 0.05,
-                w: 0.20,
-                h: 0.20,
-                roundness: 0.42,
-                upper_lid: 0.48,
-                upper_slant: 0.26,
-                ..std_r
-            },
-            head_roll_deg: 14.0,
-            head_yaw_deg: -7.0,
-            mouth_open: 0.18,
-            mouth_width: 0.14,
-            question_weight: 1.0,
-            spring_omega: 13.0,
-            spring_zeta: 0.72,
-            ..base
-        },
-        AvatarEmotion::Curious => FacePose {
-            left: EyeParams {
                 x: -0.39,
-                y: 0.15,
-                w: 0.24,
-                h: 0.31,
-                roundness: 0.84,
+                y: 0.08,
+                w: 0.23,
+                h: 0.28,
+                roundness: 0.90,
                 glow: 1.15,
                 ..std_l
             },
             right: EyeParams {
-                x: 0.40,
-                y: 0.09,
-                w: 0.19,
-                h: 0.24,
-                roundness: 0.76,
+                x: 0.39,
+                y: -0.05,
+                w: 0.21,
+                h: 0.19,
+                roundness: 0.62,
+                upper_lid: 0.38,
+                upper_slant: 0.14,
+                lower_lid: 0.06,
                 ..std_r
             },
-            head_roll_deg: -12.0,
-            head_pitch_deg: 5.0,
-            mouth_open: 0.16,
-            mouth_width: 0.14,
-            spring_omega: 15.0,
-            spring_zeta: 0.70,
+            head_roll_deg: -9.0,
+            head_yaw_deg: -6.0,
+            head_pitch_deg: -10.0,
+            mouth_open: 0.0,
+            mouth_width: 0.19,
+            question_weight: 1.0,
+            spring_omega: 13.0,
+            spring_zeta: 0.72,
             ..base
         },
         AvatarEmotion::Proud => FacePose {
@@ -819,9 +843,9 @@ fn pose_for_emotion(emotion: AvatarEmotion) -> FacePose {
                 w: 0.24,
                 h: 0.21,
                 roundness: 0.32,
-                upper_lid: 0.60,
-                lower_lid: 0.12,
-                glow: 0.86,
+                upper_lid: 0.56,
+                lower_lid: 0.10,
+                glow: 0.80,
                 ..std_l
             },
             right: EyeParams {
@@ -829,13 +853,14 @@ fn pose_for_emotion(emotion: AvatarEmotion) -> FacePose {
                 w: 0.24,
                 h: 0.21,
                 roundness: 0.32,
-                upper_lid: 0.60,
-                lower_lid: 0.12,
-                glow: 0.86,
+                upper_lid: 0.56,
+                lower_lid: 0.10,
+                glow: 0.80,
                 ..std_r
             },
             head_pitch_deg: -2.0,
-            mouth_curve: -0.05,
+            mouth_curve: 0.0,
+            mouth_open: 0.0,
             mouth_width: 0.26,
             spring_omega: 10.0,
             spring_zeta: 0.95,
@@ -923,6 +948,11 @@ pub struct AvatarState {
     micro_active_left: f32,
     micro_emotion: Option<AvatarEmotion>,
     breath_phase: f32,
+    last_behavior: AvatarBehavior,
+    behavior_elapsed: f32,
+    behavior_timer: f32,
+    behavior_sign: f32,
+    victory_landed: bool,
     rng_state: u64,
 }
 
@@ -954,6 +984,11 @@ impl Default for AvatarState {
             micro_active_left: 0.0,
             micro_emotion: None,
             breath_phase: 0.0,
+            last_behavior: AvatarBehavior::Normal,
+            behavior_elapsed: 0.0,
+            behavior_timer: 0.0,
+            behavior_sign: 1.0,
+            victory_landed: false,
             rng_state: 0x9e37_79b9_7f4a_7c15,
         }
     }
@@ -966,6 +1001,13 @@ impl AvatarState {
         }
     }
 
+    pub fn restart_behavior(&mut self) {
+        self.behavior_elapsed = 0.0;
+        self.behavior_timer = 0.0;
+        self.victory_landed = false;
+        self.head_yaw.val = ((self.head_yaw.val + 180.0).rem_euclid(360.0)) - 180.0;
+    }
+
     fn next_rand01(&mut self) -> f32 {
         let mut x = self.rng_state;
         x ^= x << 13;
@@ -976,19 +1018,36 @@ impl AvatarState {
     }
 
     fn step(&mut self, cfg: &AvatarConfig, signals: &SignalSnapshot, dt: f32) -> FacePose {
+        const VICTORY_ORBIT_DUR: f32 = 1.35;
+
+        if cfg.behavior != self.last_behavior {
+            self.last_behavior = cfg.behavior;
+            self.restart_behavior();
+            if cfg.behavior == AvatarBehavior::ThinkTilt {
+                self.behavior_timer = 2.8 + self.next_rand01() * 1.7;
+            }
+        }
+        self.behavior_elapsed += dt;
+
+        if cfg.behavior == AvatarBehavior::VictoryOrbit
+            && self.behavior_elapsed >= VICTORY_ORBIT_DUR
+            && !self.victory_landed
+        {
+            self.victory_landed = true;
+            self.head_yaw.val = 0.0;
+            self.head_yaw.vel = 25.0;
+            self.trigger_blink();
+        }
+
         let explicit_gaze = cfg.look_yaw_deg.abs() > 0.5 || cfg.look_pitch_deg.abs() > 0.5;
         let can_live = cfg.living_idle
             && cfg.auto_gaze
             && !explicit_gaze
-            && cfg.emotion != AvatarEmotion::Sleepy;
+            && cfg.emotion != AvatarEmotion::Sleepy
+            && cfg.behavior == AvatarBehavior::Normal;
 
         // Autonomous micro-expressions during quiet idle states
-        if can_live
-            && matches!(
-                cfg.emotion,
-                AvatarEmotion::Neutral | AvatarEmotion::Attentive | AvatarEmotion::Happy
-            )
-        {
+        if can_live && matches!(cfg.emotion, AvatarEmotion::Neutral | AvatarEmotion::Happy) {
             if self.micro_active_left > 0.0 {
                 self.micro_active_left -= dt;
                 if self.micro_active_left <= 0.0 {
@@ -1000,14 +1059,12 @@ impl AvatarState {
                     self.micro_timer = 11.0 + self.next_rand01() * 15.0;
                     self.micro_active_left = 2.6 + self.next_rand01() * 2.0;
                     let pick = self.next_rand01();
-                    self.micro_emotion = Some(if pick < 0.35 {
-                        AvatarEmotion::Curious
-                    } else if pick < 0.65 {
+                    self.micro_emotion = Some(if pick < 0.50 {
                         AvatarEmotion::Happy
-                    } else if pick < 0.85 {
-                        AvatarEmotion::Attentive
-                    } else {
+                    } else if pick < 0.80 {
                         AvatarEmotion::Shy
+                    } else {
+                        AvatarEmotion::Proud
                     });
                 }
             }
@@ -1016,7 +1073,12 @@ impl AvatarState {
             self.micro_emotion = None;
         }
 
-        let desired_emotion = self.micro_emotion.unwrap_or(cfg.emotion);
+        let desired_emotion = if cfg.behavior == AvatarBehavior::VictoryOrbit && self.victory_landed
+        {
+            AvatarEmotion::Proud
+        } else {
+            self.micro_emotion.unwrap_or(cfg.emotion)
+        };
         if !self.initialized {
             self.from_emotion = desired_emotion;
             self.to_emotion = desired_emotion;
@@ -1040,7 +1102,7 @@ impl AvatarState {
         let to_pose = pose_for_emotion(self.to_emotion);
         let t = self.emotion_blend;
         let l = |a: f32, b: f32| a + (b - a) * t;
-        let pose = FacePose {
+        let mut pose = FacePose {
             left: EyeParams::lerp(from_pose.left, to_pose.left, t),
             right: EyeParams::lerp(from_pose.right, to_pose.right, t),
             head_yaw_deg: l(from_pose.head_yaw_deg, to_pose.head_yaw_deg),
@@ -1064,6 +1126,15 @@ impl AvatarState {
             sleep_z_weight: l(from_pose.sleep_z_weight, to_pose.sleep_z_weight),
             question_weight: l(from_pose.question_weight, to_pose.question_weight),
         };
+        if cfg.behavior == AvatarBehavior::VictoryOrbit && self.victory_landed {
+            let after_land = (self.behavior_elapsed - VICTORY_ORBIT_DUR).max(0.0);
+            let spark = if after_land < 2.5 {
+                0.85
+            } else {
+                0.85 - ((after_land - 2.5) / 1.5).clamp(0.0, 1.0) * 0.45
+            };
+            pose.sparkle_weight = pose.sparkle_weight.max(spark);
+        }
 
         // Breathing
         if cfg.breathing && pose.breath_period > 0.1 {
@@ -1098,7 +1169,7 @@ impl AvatarState {
         }
 
         // Autonomous idle gaze ("look around") when user/agent isn't explicitly looking somewhere
-        let (target_yaw, target_pitch) = if explicit_gaze || !cfg.auto_gaze {
+        let (mut target_yaw, mut target_pitch) = if explicit_gaze || !cfg.auto_gaze {
             self.idle_roll_target = 0.0;
             (
                 cfg.look_yaw_deg.clamp(-75.0, 75.0),
@@ -1134,30 +1205,104 @@ impl AvatarState {
             (self.idle_gaze_target[0], self.idle_gaze_target[1])
         };
 
+        let mut snap_head = false;
+        let mut orbit_yaw_driven = false;
+        let mut head_roll_target = pose.head_roll_deg + self.idle_roll_target;
+        let mut head_pitch_offset = 0.0f32;
+
+        match cfg.behavior {
+            AvatarBehavior::Normal => {}
+            AvatarBehavior::ThinkTilt => {
+                self.idle_roll_target = 0.0;
+                self.behavior_timer -= dt;
+                if self.behavior_timer <= 0.0 {
+                    self.behavior_sign = -self.behavior_sign;
+                    self.behavior_timer = 3.2 + self.next_rand01() * 2.3;
+                }
+                let base_roll = if pose.head_roll_deg.abs() < 1.0 {
+                    -12.0
+                } else {
+                    pose.head_roll_deg
+                };
+                head_roll_target = base_roll * self.behavior_sign;
+                if !explicit_gaze {
+                    target_yaw = self.behavior_sign * 14.0;
+                    target_pitch = cfg.look_pitch_deg.max(8.0);
+                }
+            }
+            AvatarBehavior::GlitchJump => {
+                self.behavior_timer -= dt;
+                if self.behavior_timer <= 0.0 {
+                    let prev_yaw = self.head_yaw.val;
+                    let mut next_yaw = (self.next_rand01() * 2.0 - 1.0) * 180.0;
+                    if (next_yaw - prev_yaw).abs() < 40.0 {
+                        next_yaw = ((next_yaw + 110.0 + 180.0).rem_euclid(360.0)) - 180.0;
+                    }
+                    let next_pitch = -36.0 + self.next_rand01() * 68.0;
+                    let next_roll = (self.next_rand01() * 2.0 - 1.0) * 36.0;
+                    self.head_yaw.val = next_yaw;
+                    self.head_yaw.vel = 0.0;
+                    self.head_pitch.val = next_pitch;
+                    self.head_pitch.vel = 0.0;
+                    self.head_roll.val = next_roll;
+                    self.head_roll.vel = 0.0;
+                    snap_head = true;
+                    let stutter = self.next_rand01() < 0.25;
+                    self.behavior_timer = if stutter {
+                        0.12
+                    } else {
+                        0.25 + self.next_rand01() * 0.65
+                    };
+                } else {
+                    snap_head = true;
+                }
+            }
+            AvatarBehavior::VictoryOrbit => {
+                if self.behavior_elapsed < VICTORY_ORBIT_DUR {
+                    let u = (self.behavior_elapsed / VICTORY_ORBIT_DUR).clamp(0.0, 1.0);
+                    let ease = u * u * (3.0 - 2.0 * u);
+                    self.head_yaw.val = ease * 360.0;
+                    self.head_yaw.vel = 0.0;
+                    orbit_yaw_driven = true;
+                    head_pitch_offset = 10.0 * (u * TAU * 2.0).sin();
+                    head_roll_target = -14.0 * (u * TAU * 0.5).sin();
+                } else {
+                    target_yaw = 0.0;
+                    target_pitch = 2.0;
+                    head_roll_target = -7.0;
+                    head_pitch_offset = 2.0;
+                }
+            }
+        }
+
         // Eye-lead (fast spring) vs Head-follow (smoother spring)
         let gaze_nx = (target_yaw / 60.0).clamp(-1.0, 1.0) * 0.26;
         let gaze_ny = (target_pitch / 40.0).clamp(-1.0, 1.0) * 0.20;
         self.gaze_x.step(gaze_nx, 22.0, 0.72, dt);
         self.gaze_y.step(gaze_ny, 22.0, 0.72, dt);
 
-        self.head_yaw.step(
-            pose.head_yaw_deg + target_yaw * 0.62,
-            pose.spring_omega * 0.75,
-            0.80,
-            dt,
-        );
-        self.head_pitch.step(
-            pose.head_pitch_deg + target_pitch * 0.62,
-            pose.spring_omega * 0.75,
-            0.80,
-            dt,
-        );
-        self.head_roll.step(
-            pose.head_roll_deg + self.idle_roll_target,
-            pose.spring_omega * 0.85,
-            pose.spring_zeta,
-            dt,
-        );
+        if !snap_head {
+            if !orbit_yaw_driven {
+                self.head_yaw.step(
+                    pose.head_yaw_deg + target_yaw * 0.62,
+                    pose.spring_omega * 0.75,
+                    0.80,
+                    dt,
+                );
+            }
+            self.head_pitch.step(
+                pose.head_pitch_deg + target_pitch * 0.62 + head_pitch_offset,
+                pose.spring_omega * 0.75,
+                0.80,
+                dt,
+            );
+            self.head_roll.step(
+                head_roll_target,
+                pose.spring_omega * 0.85,
+                pose.spring_zeta,
+                dt,
+            );
+        }
 
         // Voice / viseme input combines direct config and SignalBus
         let raw_open = cfg
@@ -1293,20 +1438,21 @@ pub fn render_avatar(
 
     let mut left_eye = pose.left;
     let mut right_eye = pose.right;
-    if let Some([sx, sy]) = cfg.left_eye_scale {
-        left_eye.w *= sx.clamp(0.3, 2.0);
-        left_eye.h *= sy.clamp(0.1, 2.0);
-    }
-    if let Some([sx, sy]) = cfg.right_eye_scale {
-        right_eye.w *= sx.clamp(0.3, 2.0);
-        right_eye.h *= sy.clamp(0.1, 2.0);
-    }
+    left_eye.apply_scale(cfg.left_eye_scale);
+    right_eye.apply_scale(cfg.right_eye_scale);
+    left_eye.apply_blink(blink_close);
+    right_eye.apply_blink(blink_close);
 
-    // Apply blink to non-arc eyes (and gently compress arc eyes)
-    left_eye.arc_blend = (left_eye.arc_blend + blink_close * 0.85).clamp(0.0, 1.0);
-    right_eye.arc_blend = (right_eye.arc_blend + blink_close * 0.85).clamp(0.0, 1.0);
-    left_eye.arc_curve *= 1.0 - blink_close * 0.85;
-    right_eye.arc_curve *= 1.0 - blink_close * 0.85;
+    let heart_beat = 1.0 + 0.055 * (time_sec * 4.0).sin().max(0.0).powi(3);
+    let star_w = left_eye.diamond_star.max(right_eye.diamond_star);
+    let heart_w = left_eye.heart_eye.max(right_eye.heart_eye);
+    let eye_tint = lerp_rgb(
+        lerp_rgb(eye_col, STAR_GOLD_RGB, star_w),
+        HEART_PINK_RGB,
+        heart_w,
+    );
+    let mouth_tint = lerp_rgb(aura_col, eye_col, 0.65);
+    let q_frame = ConfusedQuestionFrame::from_pose(&pose, time_sec);
 
     let gx = state.gaze_x.val + tremor_x;
     let gy = state.gaze_y.val + bounce_y + tremor_y + 0.025 * breath_sin;
@@ -1360,8 +1506,24 @@ pub fn render_avatar(
         let sil_fade = smoothstep(-0.05, 0.25, fwd);
 
         // Evaluate left & right eyes (including optional contracted pupils & specular glints)
-        let (cov_l, glow_l) = eval_eye(fx - gx, fy - gy, &left_eye, aa, min_stroke);
-        let (cov_r, glow_r) = eval_eye(fx - gx, fy - gy, &right_eye, aa, min_stroke);
+        let (cov_l, glow_l) = eval_eye(
+            fx - gx,
+            fy - gy,
+            &left_eye,
+            aa,
+            min_stroke,
+            blink_close,
+            heart_beat,
+        );
+        let (cov_r, glow_r) = eval_eye(
+            fx - gx,
+            fy - gy,
+            &right_eye,
+            aa,
+            min_stroke,
+            blink_close,
+            heart_beat,
+        );
         let eye_cov = cov_l.max(cov_r);
         let eye_glow = if cov_l >= cov_r { glow_l } else { glow_r };
 
@@ -1384,15 +1546,17 @@ pub fn render_avatar(
             0.0
         };
         let rest_mouth_cov = if speaking_cov < 0.99 {
-            eval_resting_mouth(mx, my, &pose, aa, min_stroke) * (1.0 - mouth_alpha)
+            eval_resting_mouth(mx, my, &pose, time_sec, aa, min_stroke) * (1.0 - mouth_alpha)
         } else {
             0.0
         };
         let total_mouth_cov = speaking_cov.max(rest_mouth_cov);
 
-        // Evaluate animated emotion SDF accents (tears, sparkles, anger mark, sweat, Zzz, ?)
+        // Evaluate animated emotion SDF accents (tears, sparkles, anger mark, sweat, Zzz)
         let (acc_rgb, acc_cov) =
             eval_emotion_accents(fx - gx, fy - gy, &pose, time_sec, aa, min_stroke, pal_cheek);
+        // Confused `?` floats in face space, independent of eye gaze.
+        let (q_rgb, q_cov) = q_frame.eval(fx, fy);
 
         // Subtle cyan/aura halo right around eyes
         let eye_halo = if no_bg {
@@ -1420,24 +1584,39 @@ pub fn render_avatar(
         let feature_cov = (eye_cov * sil_fade).clamp(0.0, 1.0);
         if feature_cov > 0.001 {
             let e = [
-                eye_col[0] * eye_glow * breath_gain,
-                eye_col[1] * eye_glow * breath_gain,
-                eye_col[2] * eye_glow * breath_gain,
+                eye_tint[0] * eye_glow * breath_gain,
+                eye_tint[1] * eye_glow * breath_gain,
+                eye_tint[2] * eye_glow * breath_gain,
             ];
             rgb = lerp_rgb(rgb, e, feature_cov);
         }
-        let m_cov = (total_mouth_cov * sil_fade).clamp(0.0, 1.0);
+        let (m_cov, m_col) = if star_w > 0.5 {
+            let d_body = sd_diamond(mx, my, 0.0, 0.0, 0.052);
+            let cov = smoothstep(aa, -aa, d_body) * star_w;
+            ((cov * sil_fade).clamp(0.0, 1.0), STAR_GOLD_RGB)
+        } else {
+            let cov = (total_mouth_cov * sil_fade).clamp(0.0, 1.0);
+            (cov, mouth_tint)
+        };
         if m_cov > 0.001 {
-            let m_col = lerp_rgb(aura_col, eye_col, 0.65);
             rgb = lerp_rgb(rgb, m_col, m_cov);
         }
         let a_cov = (acc_cov * sil_fade).clamp(0.0, 1.0);
         if a_cov > 0.001 {
             rgb = lerp_rgb(rgb, acc_rgb, a_cov);
         }
+        let q_cov_f = (q_cov * sil_fade).clamp(0.0, 1.0);
+        if q_cov_f > 0.001 {
+            rgb = lerp_rgb(rgb, q_rgb, q_cov_f);
+        }
 
         let alpha = if cfg.transparent_body {
-            (feature_cov.max(m_cov).max(a_cov).max(cheek_cov * 0.7)).clamp(0.0, 1.0)
+            (feature_cov
+                .max(m_cov)
+                .max(a_cov)
+                .max(q_cov_f)
+                .max(cheek_cov * 0.7))
+            .clamp(0.0, 1.0)
         } else {
             1.0
         };
@@ -1445,7 +1624,15 @@ pub fn render_avatar(
     }
 }
 
-fn eval_eye(fx: f32, fy: f32, p: &EyeParams, aa: f32, min_stroke: f32) -> (f32, f32) {
+fn eval_eye(
+    fx: f32,
+    fy: f32,
+    p: &EyeParams,
+    aa: f32,
+    min_stroke: f32,
+    blink_close: f32,
+    heart_beat: f32,
+) -> (f32, f32) {
     let px = fx - p.x;
     let py = fy - p.y;
     let (st, ct) = p.tilt.sin_cos();
@@ -1459,8 +1646,8 @@ fn eval_eye(fx: f32, fy: f32, p: &EyeParams, aa: f32, min_stroke: f32) -> (f32, 
     if p.upper_lid > 0.001 {
         let lid_y = p.h - 2.0 * p.h * p.upper_lid;
         let (su, cu) = p.upper_slant.sin_cos();
-        // Plane normal pointing upward; positive outside
-        let d_up = -(lx * su - (ly - lid_y) * cu);
+        // Plane normal pointing upward; positive outside (+ slant -> `\ /`, - slant -> `/ \`)
+        let d_up = lx * su + (ly - lid_y) * cu;
         d_open = s_max(d_open, d_up, 0.035);
     }
     if p.lower_lid > 0.001 {
@@ -1498,16 +1685,68 @@ fn eval_eye(fx: f32, fy: f32, p: &EyeParams, aa: f32, min_stroke: f32) -> (f32, 
         d = d.max(d + (cutout - d) * pupil_weight);
     }
 
-    let cov = smoothstep(aa, -aa, d);
+    if p.diamond_star > 0.001 {
+        let open = (1.0 - blink_close).clamp(0.06, 1.0);
+        let ly_star = ly / open;
+        let star_r = 0.230;
+        let d_body = sd_diamond(lx, ly_star, 0.0, 0.0, star_r);
+        let ray = 0.300;
+        let stroke = min_stroke * 0.26;
+        let dh = sd_segment(lx, ly_star, -ray, 0.0, ray, 0.0) - stroke;
+        let dv = sd_segment(lx, ly_star, 0.0, -ray * open, 0.0, ray * open) - stroke;
+        let d_star = d_body.min(dh).min(dv) * open;
+        d = d + (d_star - d) * p.diamond_star.clamp(0.0, 1.0);
+    }
+
+    if p.heart_eye > 0.001 {
+        let open = (1.0 - blink_close).clamp(0.11, 1.0);
+        let scale = heart_beat;
+        let hx = lx / scale;
+        let hy = (ly / open) / scale;
+        let d_heart = sd_heart_eye(hx, hy) * scale * open;
+        d = d + (d_heart - d) * p.heart_eye.clamp(0.0, 1.0);
+    }
+
+    let aa_eff = if p.heart_eye > 0.5 { aa * 0.45 } else { aa };
+    let cov = smoothstep(aa_eff, -aa_eff, d);
     // Subtle specular highlight at upper-left quadrant on open eyes
     let spec_dx = lx + p.w * 0.30;
     let spec_dy = ly - p.h * 0.30;
     let spec = (-((spec_dx * spec_dx + spec_dy * spec_dy) / (p.w * p.w * 0.18 + 1e-4))).exp()
-        * (1.0 - p.arc_blend);
+        * (1.0 - p.arc_blend)
+        * (1.0 - p.diamond_star)
+        * (1.0 - p.heart_eye);
     (cov, p.glow * (1.0 + 0.18 * spec))
 }
 
-fn eval_resting_mouth(mx: f32, my: f32, pose: &FacePose, aa: f32, min_stroke: f32) -> f32 {
+fn eval_resting_mouth(
+    mx: f32,
+    my: f32,
+    pose: &FacePose,
+    time_sec: f32,
+    aa: f32,
+    min_stroke: f32,
+) -> f32 {
+    // Confused: expressive wavy `~` squiggle mouth with subtle thoughtful wobble
+    if pose.question_weight > 0.01 && pose.mouth_open <= 0.08 {
+        let hw = (pose.mouth_width * 0.96).max(0.16);
+        let wobble = (time_sec * 1.9).sin() * 0.010;
+        let amp = 0.036;
+        let my_c = my + 0.08;
+        let mut d_wave: f32 = 1.0e3;
+        const SEGMENTS: usize = 8;
+        for i in 0..SEGMENTS {
+            let t0 = -1.0 + 2.0 * (i as f32) / (SEGMENTS as f32);
+            let t1 = -1.0 + 2.0 * ((i + 1) as f32) / (SEGMENTS as f32);
+            let x0 = t0 * hw;
+            let x1 = t1 * hw;
+            let y0 = (t0 * std::f32::consts::PI).sin() * amp + wobble * t0;
+            let y1 = (t1 * std::f32::consts::PI).sin() * amp + wobble * t1;
+            d_wave = d_wave.min(sd_segment(mx, my_c, x0, y0, x1, y1));
+        }
+        let d = d_wave - min_stroke * 0.30;
+        return smoothstep(aa * 0.68, -aa * 0.68, d) * pose.question_weight * 0.94;
+    }
     if pose.mouth_open > 0.08 {
         let mh = 0.025 + 0.085 * pose.mouth_open;
         let dm = sd_rounded_box(mx, my, pose.mouth_width * 0.75, mh, mh);
@@ -1526,6 +1765,37 @@ fn eval_resting_mouth(mx: f32, my: f32, pose: &FacePose, aa: f32, min_stroke: f3
     let dist = (dx * dx + dy * dy).sqrt() - min_stroke * 0.45;
     let vis = smoothstep(0.04, 0.20, curve.abs());
     smoothstep(aa, -aa, dist) * vis
+}
+
+fn sd_diamond(px: f32, py: f32, cx: f32, cy: f32, radius: f32) -> f32 {
+    (px - cx).abs() + (py - cy).abs() - radius
+}
+
+/// Plump deep-cleft heart SDF tuned for readability on geodesic LED spheres.
+/// Two circular upper lobes kiss at (0, 0.105) and meet tangentially with a lower symmetric kite
+/// tapering to a crisp bottom tip, keeping the top center V-notch deep and open on LED lattices.
+fn sd_heart_eye(lx: f32, ly: f32) -> f32 {
+    const LOBE_X: f32 = 0.148;
+    const LOBE_Y: f32 = 0.105;
+    const LOBE_R: f32 = 0.148;
+    // Precomputed unit outward normals for the two symmetric kite flanks in ax >= 0:
+    //   upper flank A(0.0, 0.105) -> B(0.256, 0.004)
+    //   lower flank B(0.256, 0.004) -> C(0.0, -0.270)
+    const N_AB: (f32, f32) = (0.367_001_5, 0.930_220_3);
+    const N_BC: (f32, f32) = (0.730_621_8, -0.682_782_4);
+
+    let ax = lx.abs();
+    let d_lobe = ((ax - LOBE_X).powi(2) + (ly - LOBE_Y).powi(2)).sqrt() - LOBE_R;
+    let d_ab = ax * N_AB.0 + (ly - 0.105) * N_AB.1;
+    let d_bc = (ax - 0.256) * N_BC.0 + (ly - 0.004) * N_BC.1;
+
+    let d_body = if d_ab <= 0.0 && d_bc <= 0.0 {
+        d_ab.max(d_bc)
+    } else {
+        sd_segment(ax, ly, 0.0, 0.105, 0.256, 0.004)
+            .min(sd_segment(ax, ly, 0.256, 0.004, 0.0, -0.270))
+    };
+    d_lobe.min(d_body)
 }
 
 fn sd_segment(px: f32, py: f32, ax: f32, ay: f32, bx: f32, by: f32) -> f32 {
@@ -1584,22 +1854,58 @@ fn eval_emotion_accents(
         }
     }
 
-    // 2. Excited: twinkling 4-point star sparkles (`*`) near upper outer cheeks
+    // 2. Excited: twinkling diamond stars near the eyes, plus fine floating motes
     if pose.sparkle_weight > 0.01 {
-        let spark_col = [1.0f32, 0.92, 0.35];
-        let pulse_a = 0.65 + 0.35 * (time_sec * 7.5).sin();
-        let pulse_b = 0.65 + 0.35 * (time_sec * 7.5 + 2.2).sin();
+        let spark_col = STAR_GOLD_RGB;
+        let mote_col = [1.0f32, 0.88, 0.22];
+        // cx, cy, radius, twinkle freq, phase — a little farther out from the eyes
+        const DIAMONDS: [(f32, f32, f32, f32, f32); 6] = [
+            (-0.74, 0.30, 0.092, 8.1, 0.0),
+            (0.74, 0.30, 0.092, 8.1, 2.15),
+            (-0.60, 0.46, 0.058, 10.4, 1.05),
+            (0.62, 0.44, 0.056, 9.7, 3.40),
+            (-0.80, 0.16, 0.048, 12.2, 4.10),
+            (0.80, 0.18, 0.050, 11.6, 5.05),
+        ];
         let mut s_cov = 0.0f32;
-        for &(cx, cy, amp) in &[(-0.70f32, 0.36f32, pulse_a), (0.70f32, 0.36f32, pulse_b)] {
-            let r = 0.13 * amp;
-            let dh = sd_segment(fx, fy, cx - r, cy, cx + r, cy) - min_stroke * 0.35;
-            let dv = sd_segment(fx, fy, cx, cy - r, cx, cy + r) - min_stroke * 0.35;
-            s_cov = s_cov.max(smoothstep(aa, -aa, dh.min(dv)));
+        for &(cx, cy, base_r, freq, phase) in &DIAMONDS {
+            let twinkle = (time_sec * freq + phase).sin();
+            let amp = 0.42 + 0.58 * twinkle.abs();
+            let r = base_r * amp;
+            let body = sd_diamond(fx, fy, cx, cy, r);
+            // Short axis rays turn the diamond into a 4-point sparkle star.
+            let ray = r * 1.35;
+            let stroke = min_stroke * 0.28;
+            let dh = sd_segment(fx, fy, cx - ray, cy, cx + ray, cy) - stroke;
+            let dv = sd_segment(fx, fy, cx, cy - ray, cx, cy + ray) - stroke;
+            let d = body.min(dh).min(dv);
+            s_cov = s_cov.max(smoothstep(aa, -aa, d) * amp);
         }
         let w = (s_cov * pose.sparkle_weight).clamp(0.0, 1.0);
         if w > 0.001 {
             rgb = lerp_rgb(rgb, spark_col, w);
             cov = cov.max(w);
+        }
+
+        let mut p_cov = 0.0f32;
+        for i in 0..14 {
+            let seed = i as f32;
+            let speed = 0.18 + (seed * 0.037).fract() * 0.16;
+            let life = (time_sec * speed + seed * 0.173).fract();
+            let side = if i % 2 == 0 { -1.0 } else { 1.0 };
+            let drift = ((time_sec * (0.7 + seed * 0.05) + seed).sin()) * 0.045;
+            let px = side * (0.46 + (seed * 0.071).fract() * 0.38) + drift;
+            let py = 0.02 + life * 0.52;
+            let fade = smoothstep(0.0, 0.12, life) * smoothstep(1.0, 0.70, life);
+            let twinkle = 0.45 + 0.55 * (time_sec * (9.0 + seed) + seed).sin().abs();
+            let pr = min_stroke * (0.28 + (seed * 0.13).fract() * 0.16);
+            let d = (fx - px).hypot(fy - py) - pr;
+            p_cov = p_cov.max(smoothstep(aa, -aa, d) * fade * twinkle);
+        }
+        let pw = (p_cov * pose.sparkle_weight).clamp(0.0, 1.0);
+        if pw > 0.001 {
+            rgb = lerp_rgb(rgb, mote_col, pw);
+            cov = cov.max(pw);
         }
     }
 
@@ -1685,23 +1991,88 @@ fn eval_emotion_accents(
         }
     }
 
-    // 7. Confused: pulsing `?` accent mark at upper temple
-    if pose.question_weight > 0.01 {
-        let cx = 0.66f32;
-        let cy = 0.44f32;
-        let pulse = 0.70 + 0.30 * (time_sec * 4.5).sin();
-        let d_top = sd_segment(fx, fy, cx - 0.06, cy + 0.09, cx + 0.05, cy + 0.11);
-        let d_mid = sd_segment(fx, fy, cx + 0.05, cy + 0.11, cx, cy + 0.02);
-        let d_dot = ((fx - cx).powi(2) + (fy - (cy - 0.08)).powi(2)).sqrt();
-        let d = d_top.min(d_mid).min(d_dot) - min_stroke * 0.42;
-        let w = (smoothstep(aa, -aa, d) * pulse * pose.question_weight).clamp(0.0, 1.0);
-        if w > 0.001 {
-            rgb = lerp_rgb(rgb, [1.0, 0.85, 0.28], w);
-            cov = cov.max(w);
+    (rgb, cov)
+}
+
+/// Per-frame precomputed transform and color for the floating `?` on `Confused`.
+struct ConfusedQuestionFrame {
+    weight: f32,
+    cx: f32,
+    cy: f32,
+    sin_a: f32,
+    cos_a: f32,
+    rgb: [f32; 3],
+}
+
+impl ConfusedQuestionFrame {
+    fn from_pose(pose: &FacePose, time_sec: f32) -> Self {
+        if pose.question_weight <= 0.01 {
+            return Self {
+                weight: 0.0,
+                cx: 0.0,
+                cy: 0.0,
+                sin_a: 0.0,
+                cos_a: 1.0,
+                rgb: [0.0; 3],
+            };
+        }
+        // Double-hop rotation bounce independent of eye gaze.
+        let phase = time_sec * 2.4;
+        let rock = phase.sin();
+        let hop = 0.5 - 0.5 * (phase * 2.0).cos();
+        let bounce_y = (hop - 0.5) * 0.12;
+        let sway_x = rock * 0.028;
+        // Counter-bias against head_roll_deg (-9 deg) so screen-space rock is symmetric (~ +/-15 deg).
+        let angle = -0.14 + rock * 0.26;
+        let (sin_a, cos_a) = angle.sin_cos();
+        let lift = 0.94 + 0.12 * hop;
+        Self {
+            weight: pose.question_weight,
+            cx: 0.31 + sway_x,
+            cy: 0.525 + bounce_y,
+            sin_a,
+            cos_a,
+            rgb: [lift.min(1.0), (0.83 * lift).min(1.0), 0.18],
         }
     }
 
-    (rgb, cov)
+    fn eval(&self, fx: f32, fy: f32) -> ([f32; 3], f32) {
+        if self.weight <= 0.01 {
+            return ([0.0, 0.0, 0.0], 0.0);
+        }
+        // Convert to viewer-aligned local coords (+vx = viewer-right, +vy = up).
+        let dx = -(fx - self.cx);
+        let dy = fy - self.cy;
+        let vx = dx * self.cos_a + dy * self.sin_a;
+        let vy = -dx * self.sin_a + dy * self.cos_a;
+
+        const HOOK_PTS: [[f32; 2]; 12] = [
+            [-0.132, 0.105],
+            [-0.134, 0.168],
+            [-0.108, 0.220],
+            [-0.060, 0.258],
+            [0.000, 0.272],
+            [0.064, 0.256],
+            [0.114, 0.212],
+            [0.136, 0.148],
+            [0.118, 0.078],
+            [0.052, 0.034],
+            [0.006, -0.004],
+            [0.000, -0.046],
+        ];
+        let mut d_hook: f32 = 1.0e3;
+        for seg in HOOK_PTS.windows(2) {
+            d_hook = d_hook.min(sd_segment(
+                vx, vy, seg[0][0], seg[0][1], seg[1][0], seg[1][1],
+            ));
+        }
+
+        let d_dot = (vx * vx + (vy + 0.252).powi(2)).sqrt() - 0.047;
+        let d = (d_hook - 0.034).min(d_dot);
+        let aa_q = 0.018f32;
+        let w = (smoothstep(aa_q, -aa_q, d) * self.weight).clamp(0.0, 1.0);
+        (self.rgb, w)
+    }
 }
 
 #[inline]
@@ -1737,7 +2108,7 @@ mod tests {
     }
 
     #[test]
-    fn all_16_emotions_render_distinct_non_black_frames() {
+    fn all_emotions_render_distinct_non_black_frames() {
         let geom = geom60();
         let signals = SignalSnapshot::default();
         let mut signatures = Vec::new();
@@ -1756,21 +2127,96 @@ mod tests {
             assert!(out.iter().all(|p| p.iter().all(|c| c.is_finite())));
             signatures.push((emo, out));
         }
-        // Check neutral vs happy vs angry vs curious are genuinely distinct
+        // Check neutral vs happy vs angry vs love are genuinely distinct
         let diff = |a: &[[f32; 4]], b: &[[f32; 4]]| -> f32 {
             a.iter()
                 .zip(b.iter())
                 .map(|(x, y)| (x[0] - y[0]).abs() + (x[1] - y[1]).abs() + (x[2] - y[2]).abs())
                 .sum()
         };
-        let neutral = &signatures[0].1;
-        let happy = &signatures[4].1;
-        let angry = &signatures[6].1;
-        let curious = &signatures[11].1;
+        let by_emo = |target: AvatarEmotion| -> &[[f32; 4]] {
+            &signatures.iter().find(|(e, _)| *e == target).unwrap().1
+        };
+        let neutral = by_emo(AvatarEmotion::Neutral);
+        let happy = by_emo(AvatarEmotion::Happy);
+        let angry = by_emo(AvatarEmotion::Angry);
+        let love = by_emo(AvatarEmotion::Love);
         assert!(diff(neutral, happy) > 2.0);
         assert!(diff(neutral, angry) > 2.0);
         assert!(diff(happy, angry) > 2.0);
-        assert!(diff(neutral, curious) > 1.0);
+        assert!(diff(neutral, love) > 2.0);
+    }
+
+    #[test]
+    fn attentive_and_curious_are_removed() {
+        assert_eq!(AvatarEmotion::parse("attentive"), None);
+        assert_eq!(AvatarEmotion::parse("alert"), None);
+        assert_eq!(AvatarEmotion::parse("curious"), None);
+        assert!(serde_json::from_str::<AvatarEmotion>("\"attentive\"").is_err());
+        assert!(serde_json::from_str::<AvatarEmotion>("\"curious\"").is_err());
+        assert!(!AvatarEmotion::ALL
+            .iter()
+            .any(|e| matches!(e.as_str(), "attentive" | "curious")));
+        assert_eq!(AvatarEmotion::parse("love"), Some(AvatarEmotion::Love));
+        assert_eq!(
+            serde_json::from_str::<AvatarEmotion>("\"love\"").unwrap(),
+            AvatarEmotion::Love
+        );
+    }
+
+    #[test]
+    fn love_heart_eyes_stay_pink_and_preserve_cleft_and_blink() {
+        // Verify heart geometry has an open top-center cleft and solid lobes/tip
+        assert!(
+            sd_heart_eye(0.0, 0.21) > 0.01,
+            "top center cleft must be outside heart"
+        );
+        assert!(
+            sd_heart_eye(-0.15, 0.14) < -0.05,
+            "left lobe must be inside heart"
+        );
+        assert!(
+            sd_heart_eye(0.15, 0.14) < -0.05,
+            "right lobe must be inside heart"
+        );
+        assert!(
+            sd_heart_eye(0.0, -0.18) < -0.02,
+            "lower heart tip must be inside heart"
+        );
+
+        let geom = geom60();
+        let signals = SignalSnapshot::default();
+        let cfg = AvatarConfig {
+            emotion: AvatarEmotion::Love,
+            auto_blink: false,
+            auto_gaze: false,
+            breathing: false,
+            ..Default::default()
+        };
+        let mut st = AvatarState::default();
+        for _ in 0..45 {
+            st.step(&cfg, &signals, 0.016);
+        }
+        st.blink_phase = 0.42;
+        let mut out = vec![[0.0f32; 4]; geom.led_count];
+        render_avatar(&cfg, &mut st, &geom, &signals, 0.20, 0.016, &mut out);
+        let pink = out
+            .iter()
+            .filter(|p| p[0] > 0.45 && p[2] > 0.10 && p[0] > p[1] + 0.25)
+            .count();
+        let white = out
+            .iter()
+            .filter(|p| p[0] > 0.55 && p[1] > 0.55 && p[2] > 0.55)
+            .count();
+        assert!(
+            pink >= 6,
+            "blinking love heart eyes should stay pink hearts (pink={pink})"
+        );
+        assert!(
+            white < pink,
+            "blinking love eyes should not revert to white eyes (white={white}, pink={pink})"
+        );
+        assert!(pose_for_emotion(AvatarEmotion::Love).left.heart_eye > 0.9);
     }
 
     #[test]
@@ -1866,5 +2312,246 @@ mod tests {
             diff > 0.5,
             "sad teardrops should animate over time (diff={diff})"
         );
+    }
+
+    #[test]
+    fn happy_has_no_bounce_while_laughing_keeps_bounce() {
+        let happy_pose = pose_for_emotion(AvatarEmotion::Happy);
+        let laughing_pose = pose_for_emotion(AvatarEmotion::Laughing);
+        assert_eq!(happy_pose.bounce_amp, 0.0);
+        assert!(laughing_pose.bounce_amp > 0.04);
+    }
+
+    #[test]
+    fn excited_has_no_bounce_and_keeps_star_eyes() {
+        let excited = pose_for_emotion(AvatarEmotion::Excited);
+        assert_eq!(excited.bounce_amp, 0.0);
+        assert_eq!(excited.sparkle_weight, 0.0);
+        assert_eq!(excited.cheek_glow, 0.0);
+        assert!(excited.left.diamond_star > 0.9);
+        assert!(excited.right.diamond_star > 0.9);
+        assert_eq!(excited.mouth_open, 0.0);
+        assert_eq!(excited.mouth_curve, 0.0);
+    }
+
+    #[test]
+    fn confused_keeps_question_mark() {
+        let confused = pose_for_emotion(AvatarEmotion::Confused);
+        assert!(confused.question_weight > 0.9);
+        assert_eq!(confused.sparkle_weight, 0.0);
+        assert_eq!(confused.cheek_glow, 0.0);
+        assert!(confused.head_roll_deg.abs() > 5.0);
+        assert!(confused.head_pitch_deg < 0.0);
+    }
+
+    #[test]
+    fn confused_question_mark_floats_over_time() {
+        let geom = geom60();
+        let signals = SignalSnapshot::default();
+        let cfg = AvatarConfig {
+            emotion: AvatarEmotion::Confused,
+            auto_blink: false,
+            auto_gaze: false,
+            breathing: false,
+            ..Default::default()
+        };
+        let mut st = AvatarState::default();
+        let mut out1 = vec![[0.0f32; 4]; geom.led_count];
+        let mut out2 = vec![[0.0f32; 4]; geom.led_count];
+        render_avatar(&cfg, &mut st, &geom, &signals, 0.15, 0.016, &mut out1);
+        render_avatar(&cfg, &mut st, &geom, &signals, 0.95, 0.016, &mut out2);
+        let diff: f32 = out1
+            .iter()
+            .zip(out2.iter())
+            .map(|(a, b)| (a[0] - b[0]).abs() + (a[1] - b[1]).abs() + (a[2] - b[2]).abs())
+            .sum();
+        assert!(
+            diff > 0.4,
+            "confused question mark should float over time (diff={diff})"
+        );
+    }
+
+    #[test]
+    fn excited_star_eyes_stay_yellow_during_blink() {
+        let geom = geom60();
+        let signals = SignalSnapshot::default();
+        let cfg = AvatarConfig {
+            emotion: AvatarEmotion::Excited,
+            auto_blink: false,
+            auto_gaze: false,
+            breathing: false,
+            ..Default::default()
+        };
+        let mut st = AvatarState::default();
+        for _ in 0..45 {
+            st.step(&cfg, &signals, 0.016);
+        }
+        st.blink_phase = 0.42;
+        let mut out = vec![[0.0f32; 4]; geom.led_count];
+        render_avatar(&cfg, &mut st, &geom, &signals, 0.20, 0.016, &mut out);
+        let yellow = out
+            .iter()
+            .filter(|p| p[0] > 0.45 && p[1] > 0.32 && p[2] < 0.28 && p[0] > p[2] + 0.2)
+            .count();
+        let white = out
+            .iter()
+            .filter(|p| p[0] > 0.55 && p[1] > 0.55 && p[2] > 0.55)
+            .count();
+        assert!(
+            yellow > 8,
+            "blinking excited eyes should stay yellow stars (yellow={yellow})"
+        );
+        assert!(
+            white < yellow,
+            "blinking excited eyes should not revert to white eyes (white={white}, yellow={yellow})"
+        );
+        assert!(pose_for_emotion(AvatarEmotion::Excited).left.diamond_star > 0.9);
+    }
+
+    #[test]
+    fn sad_eyelids_droop_outward_and_angry_slants_inward() {
+        let sad = pose_for_emotion(AvatarEmotion::Sad);
+        let angry = pose_for_emotion(AvatarEmotion::Angry);
+        // On left eye: lx = -0.14 is outer corner, lx = +0.14 is inner nose corner.
+        // At y = 0.08, Sad (/ \) must clip outer more than inner; Angry (\ /) must clip inner more.
+        let (sad_out, _) = eval_eye(
+            sad.left.x - 0.14,
+            sad.left.y + 0.08,
+            &sad.left,
+            0.02,
+            0.08,
+            0.0,
+            1.0,
+        );
+        let (sad_in, _) = eval_eye(
+            sad.left.x + 0.14,
+            sad.left.y + 0.08,
+            &sad.left,
+            0.02,
+            0.08,
+            0.0,
+            1.0,
+        );
+        assert!(
+            sad_in > sad_out,
+            "Sad eyelid should droop outward (/ \\): in={sad_in}, out={sad_out}"
+        );
+
+        let (ang_out, _) = eval_eye(
+            angry.left.x - 0.14,
+            angry.left.y + 0.08,
+            &angry.left,
+            0.02,
+            0.08,
+            0.0,
+            1.0,
+        );
+        let (ang_in, _) = eval_eye(
+            angry.left.x + 0.14,
+            angry.left.y + 0.08,
+            &angry.left,
+            0.02,
+            0.08,
+            0.0,
+            1.0,
+        );
+        assert!(
+            ang_out > ang_in,
+            "Angry eyelid should slant inward (\\ /): out={ang_out}, in={ang_in}"
+        );
+    }
+
+    #[test]
+    fn suspicious_narrows_both_eyes_with_mouth_distinct_from_unimpressed() {
+        let sus = pose_for_emotion(AvatarEmotion::Suspicious);
+        let deadpan = pose_for_emotion(AvatarEmotion::Unimpressed);
+        // Both suspicious eyes share narrowed dimensions
+        assert!((sus.left.h - sus.right.h).abs() < 1e-4);
+        assert!((sus.left.upper_lid - sus.right.upper_lid).abs() < 1e-4);
+        assert!(sus.mouth_curve.abs() >= 0.2);
+        assert_eq!(deadpan.mouth_curve, 0.0);
+        assert_eq!(deadpan.mouth_open, 0.0);
+
+        let sus_mouth = eval_resting_mouth(0.0, 0.0, &sus, 0.04, 0.09, 0.0);
+        let deadpan_mouth = eval_resting_mouth(0.0, 0.0, &deadpan, 0.04, 0.09, 0.0);
+        assert!(
+            sus_mouth > 0.2,
+            "suspicious should render mouth: {sus_mouth}"
+        );
+        assert!(
+            deadpan_mouth < 1e-4,
+            "unimpressed should have no mouth: {deadpan_mouth}"
+        );
+    }
+
+    #[test]
+    fn behaviors_animate_think_tilt_glitch_jump_and_victory_orbit() {
+        let signals = SignalSnapshot::default();
+
+        // 1. ThinkTilt flips head_roll sign after timer
+        let mut think_st = AvatarState::default();
+        let think_cfg = AvatarConfig {
+            emotion: AvatarEmotion::Neutral,
+            behavior: AvatarBehavior::ThinkTilt,
+            auto_blink: false,
+            ..Default::default()
+        };
+        for _ in 0..20 {
+            think_st.step(&think_cfg, &signals, 0.05);
+        }
+        let roll_before = think_st.head_roll.val;
+        for _ in 0..100 {
+            think_st.step(&think_cfg, &signals, 0.05);
+        }
+        let roll_after = think_st.head_roll.val;
+        assert!(
+            roll_before * roll_after < -10.0,
+            "ThinkTilt should flip tilt sign: before={roll_before}, after={roll_after}"
+        );
+
+        // 2. GlitchJump teleports head position away from zero and changes jump targets
+        let mut err_st = AvatarState::default();
+        let err_cfg = AvatarConfig {
+            emotion: AvatarEmotion::Scared,
+            behavior: AvatarBehavior::GlitchJump,
+            auto_blink: false,
+            ..Default::default()
+        };
+        err_st.step(&err_cfg, &signals, 0.016);
+        let p0 = (err_st.head_yaw.val, err_st.head_pitch.val);
+        assert!(p0.0.abs() > 1.0 || p0.1.abs() > 1.0);
+        let mut moved = false;
+        for _ in 0..80 {
+            err_st.step(&err_cfg, &signals, 0.03);
+            if (err_st.head_yaw.val - p0.0).abs() > 5.0 {
+                moved = true;
+                break;
+            }
+        }
+        assert!(moved, "GlitchJump should teleport to new sphere positions");
+
+        // 3. VictoryOrbit sweeps yaw across back hemisphere then lands at front in Proud
+        let mut ok_st = AvatarState::default();
+        let ok_cfg = AvatarConfig {
+            emotion: AvatarEmotion::Excited,
+            behavior: AvatarBehavior::VictoryOrbit,
+            auto_blink: false,
+            auto_gaze: false,
+            ..Default::default()
+        };
+        let mut saw_back_orbit = false;
+        for _ in 0..45 {
+            ok_st.step(&ok_cfg, &signals, 0.016);
+            if ok_st.head_yaw.val > 120.0 && ok_st.head_yaw.val < 240.0 {
+                saw_back_orbit = true;
+            }
+        }
+        assert!(saw_back_orbit, "VictoryOrbit should sweep 360 around globe");
+        for _ in 0..65 {
+            ok_st.step(&ok_cfg, &signals, 0.016);
+        }
+        assert!(ok_st.victory_landed);
+        assert_eq!(ok_st.to_emotion, AvatarEmotion::Proud);
+        assert!(ok_st.head_yaw.val.abs() < 20.0);
     }
 }

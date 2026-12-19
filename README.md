@@ -58,7 +58,7 @@ https://zenn.dev/yutar0xff/articles/5795aef5f19e7f
 ### リアルタイム & AI エージェント制御 (Glowbe v2)
 
 - **MCP ネイティブ統合 (`POST /mcp` / stdio)**: Claude・Antigravity・Cursor などの AI エージェントから直接、感情表現・思考状態・シェーダー生成・キャンバス描画・スナップショット PNG による視覚自己検証が可能（[`docs/MCP.md`](docs/MCP.md)）。
-- **パラメトリック SDF Agent アバター**: 16 種類の連続感情表現、10 パレット（無背景パレット含む）、2 次バネ物理、視線追従（Eye-lead / Head-follow）、自律モーション（Living Idle）、瞬き・呼吸・SignalBus 連動リップシンクに対応（[`docs/AVATAR.md`](docs/AVATAR.md)）。
+- **パラメトリック SDF Agent アバター**: 15 種類の連続感情表現、10 パレット（無背景パレット含む）、2 次バネ物理、視線追従（Eye-lead / Head-follow）、自律モーション（Living Idle）、瞬き・呼吸・SignalBus 連動リップシンクに対応（[`docs/AVATAR.md`](docs/AVATAR.md)）。
 - **Spherical Shader DSL (`L2 Code-as-Light`)**: Rust 内蔵の安全なバイトコード VM による 3D 球面シェーダー実行＋6 種の組み込みプリセット（[`docs/SHADER_DSL.md`](docs/SHADER_DSL.md)）。
 - **非排他レイヤーコンポジタ & クイック FX / Cue**: 複数の表現（Solid / Gradient / Avatar / Shader / Canvas / Text / Clip / AudioViz / Stream / FX）を Z 順 Linear RGB で同時合成。
 - **外部連携**: REST `/v2/*`, WebSocket `/v2/ws` (`JSON-RPC 2.0` + `GB2B` バイナリ), OSC (`:9000`), ローカル UDP ストリーム (`:49160`), `glowbe-ctl` CLI（[`protocol/control-v2.md`](protocol/control-v2.md)）。
@@ -208,7 +208,7 @@ https://zenn.dev/yutar0xff/articles/5795aef5f19e7f
 ### Real-time & AI-Native Control (Glowbe v2)
 
 - **Native MCP Server (`POST /mcp` / stdio)**: AI agents (Claude, Antigravity, Cursor) can directly drive expressions, agent states, shaders, spherical vector canvases, and inspect visual output via `glowbe_get_snapshot` PNGs ([`docs/MCP.md`](docs/MCP.md)).
-- **Parametric SDF Agent Avatar**: 16 continuous facial emotions, 10 palettes (including no-background modes), 2nd-order spring physics, eye-lead / head-follow gaze, Living Idle motion, autonomous blinking/breathing, and SignalBus viseme lip-sync ([`docs/AVATAR.md`](docs/AVATAR.md)).
+- **Parametric SDF Agent Avatar**: 15 continuous facial emotions, 10 palettes (including no-background modes), 2nd-order spring physics, eye-lead / head-follow gaze, Living Idle motion, autonomous blinking/breathing, and SignalBus viseme lip-sync ([`docs/AVATAR.md`](docs/AVATAR.md)).
 - **Spherical Shader DSL (`L2 Code-as-Light`)**: Embedded pure-Rust safe bytecode VM for seamless 3D spherical shaders with 6 built-in presets ([`docs/SHADER_DSL.md`](docs/SHADER_DSL.md)).
 - **Non-Exclusive Z-Order Compositor**: Blend `solid`, `gradient`, `avatar`, `shader`, `canvas`, `text`, `clip`, `audioViz`, `stream`, and `fx` layers concurrently in Linear RGB.
 - **Open Interfaces**: REST `/v2/*`, WebSocket `/v2/ws` (`JSON-RPC 2.0` + `GB2B` binary), OSC (`:9000`), UDP Ingest (`:49160`), and `glowbe-ctl` CLI ([`protocol/control-v2.md`](protocol/control-v2.md)).

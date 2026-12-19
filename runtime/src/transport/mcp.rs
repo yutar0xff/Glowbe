@@ -297,9 +297,9 @@ fn mcp_tools_schema() -> Vec<Value> {
                 "required": ["state"],
                 "properties": {
                     "deviceId": { "type": "string" },
-                    "state": { "type": "string", "enum": ["idle","listening","thinking","working","speaking","waiting","success","warning","error","sleeping"] },
+                    "state": { "type": "string", "enum": crate::agent::AgentStateKind::ALL.iter().map(|s| s.as_str()).collect::<Vec<_>>() },
                     "theme": { "type": "string", "enum": ["agent", "orb"] },
-                    "palette": { "type": "string", "enum": ["cobalt","obsidian","ember","mint","violet","amber","coral"] },
+                    "palette": { "type": "string", "enum": crate::sources::avatar::AvatarPalette::ALL.iter().map(|p| p.as_str()).collect::<Vec<_>>() },
                     "message": { "type": "string", "description": "Optional short scrolling message" },
                     "progress": { "type": "number", "minimum": 0, "maximum": 1 },
                     "ttlMs": { "type": "integer", "minimum": 100 }
@@ -314,8 +314,8 @@ fn mcp_tools_schema() -> Vec<Value> {
                 "required": ["emotion"],
                 "properties": {
                     "deviceId": { "type": "string" },
-                    "emotion": { "type": "string", "enum": ["neutral","attentive","surprised","excited","happy","laughing","angry","sad","scared","suspicious","confused","curious","proud","shy","unimpressed","sleepy"] },
-                    "palette": { "type": "string", "enum": ["cobalt","obsidian","ember","mint","violet","amber","coral"] },
+                    "emotion": { "type": "string", "enum": crate::sources::avatar::AvatarEmotion::ALL.iter().map(|e| e.as_str()).collect::<Vec<_>>() },
+                    "palette": { "type": "string", "enum": crate::sources::avatar::AvatarPalette::ALL.iter().map(|p| p.as_str()).collect::<Vec<_>>() },
                     "lookYawDeg": { "type": "number", "minimum": -55, "maximum": 55 },
                     "lookPitchDeg": { "type": "number", "minimum": -40, "maximum": 40 }
                 }
@@ -455,5 +455,23 @@ mod tests {
         assert_eq!(tools.len(), 13);
         assert!(tools.iter().any(|t| t["name"] == "glowbe_get_snapshot"));
         assert!(tools.iter().any(|t| t["name"] == "glowbe_run_shader"));
+        let express = tools
+            .iter()
+            .find(|t| t["name"] == "glowbe_express")
+            .unwrap();
+        let emotions: Vec<&str> = express["inputSchema"]["properties"]["emotion"]["enum"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|v| v.as_str())
+            .collect();
+        assert_eq!(emotions.len(), 15);
+        assert!(emotions.contains(&"love"));
+        assert!(!emotions.contains(&"attentive"));
+        assert!(!emotions.contains(&"curious"));
+        let palettes = express["inputSchema"]["properties"]["palette"]["enum"]
+            .as_array()
+            .unwrap();
+        assert_eq!(palettes.len(), 10);
     }
 }

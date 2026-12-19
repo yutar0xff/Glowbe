@@ -77,8 +77,12 @@ pub struct RenderCtx<'a> {
 
 pub fn sync_runtime_state(src: &LayerSource, state: &mut SourceRuntimeState) -> Result<(), String> {
     match src {
-        LayerSource::Avatar(_) => {
-            if !matches!(state, SourceRuntimeState::Avatar(_)) {
+        LayerSource::Avatar(cfg) => {
+            if let SourceRuntimeState::Avatar(st) = state {
+                if cfg.behavior == avatar::AvatarBehavior::VictoryOrbit {
+                    st.restart_behavior();
+                }
+            } else {
                 *state = SourceRuntimeState::Avatar(avatar::AvatarState::default());
             }
         }
