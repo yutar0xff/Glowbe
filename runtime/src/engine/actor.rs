@@ -17,8 +17,8 @@ use crate::agent::{
 };
 use crate::audio::AudioEngine;
 use crate::device::wire_v2::{
-    encode_control, encode_frame_packets, ControlTlv, HelloPacket, StatusPacket, CAP_SRGB_DITHER,
-    FLAG_LOW_LATENCY, FLAG_SRGB_LINEARIZE, STATUS_FLAG_SRGB_DITHER,
+    encode_control, encode_frame_packets, format_uid, ControlTlv, HelloPacket, StatusPacket,
+    CAP_SRGB_DITHER, FLAG_LOW_LATENCY, FLAG_SRGB_LINEARIZE, STATUS_FLAG_SRGB_DITHER,
 };
 use crate::devices::{DeviceKind, DeviceRecord, PixelFormat};
 use crate::discover;
@@ -203,9 +203,15 @@ pub struct DeviceHandle {
     last_tick_ms: RwLock<Instant>,
 }
 
+/// ESP32 は STATUS を最長 5 秒（economy）、HELLO を 5 秒間隔で送る。
+/// これを超えてアップリンクが無い場合は送信先を再解決する。
+const UPLINK_STALE_AFTER: Duration = Duration::from_secs(15);
+
 #[derive(Default)]
 struct UplinkTracker {
     latest_addr: Option<SocketAddr>,
+    last_uplink: Option<Instant>,
+    device_uid: Option<String>,
     acked_ctrl_seq: u32,
     pending_identify: Option<bool>,
 }
@@ -386,10 +392,24 @@ impl DeviceHandle {
         });
     }
 
-    pub fn apply_hello(&self, addr: SocketAddr, hello: HelloPacket) {
+    /// アップリンクから学習した ESP32 の device UID（IP 変更後の照合に使う）。
+    pub fn learned_uid(&self) -> Option<String> {
+        self.uplink_state
+            .read()
+            .ok()
+            .and_then(|u| u.device_uid.clone())
+    }
+
+    fn note_uplink(&self, addr: SocketAddr, device_uid: u64) {
         if let Ok(mut u) = self.uplink_state.write() {
             u.latest_addr = Some(addr);
+            u.last_uplink = Some(Instant::now());
+            u.device_uid = Some(format_uid(device_uid));
         }
+    }
+
+    pub fn apply_hello(&self, addr: SocketAddr, hello: HelloPacket) {
+        self.note_uplink(addr, hello.device_uid);
         let expected_hash = self.geometry().layout_hash;
         if let Ok(mut t) = self.telemetry.write() {
             t.esp_addr = Some(addr.ip().to_string());
@@ -401,8 +421,8 @@ impl DeviceHandle {
     }
 
     pub fn apply_status(&self, addr: SocketAddr, st: StatusPacket) {
+        self.note_uplink(addr, st.device_uid);
         if let Ok(mut u) = self.uplink_state.write() {
-            u.latest_addr = Some(addr);
             u.acked_ctrl_seq = st.acked_ctrl_seq;
         }
         let expected_hash = self.geometry().layout_hash;
@@ -527,6 +547,8 @@ async fn run_actor_loop(
 
     let mut esp_sock: Option<UdpSocket> = None;
     let mut esp_addr: Option<SocketAddr> = None;
+    let mut esp_connected_at = Instant::now();
+    let mut resolve_task: Option<tokio::task::JoinHandle<Option<SocketAddr>>> = None;
     let mut last_resolve_attempt = Instant::now() - Duration::from_secs(10);
     let mut frame_id: u32 = 1;
     let mut ctrl_seq: u32 = 1;
@@ -679,6 +701,10 @@ async fn run_actor_loop(
                     if target_changed {
                         esp_sock = None;
                         esp_addr = None;
+                        if let Some(task) = resolve_task.take() {
+                            task.abort();
+                        }
+                        last_resolve_attempt = now - Duration::from_secs(10);
                     }
                     if fps_changed {
                         frame_interval =
@@ -854,9 +880,54 @@ async fn run_actor_loop(
 
         // 7. Physical ESP32 Wire v2 UDP output
         if record.kind == DeviceKind::Esp32 {
-            if esp_sock.is_none() && last_resolve_attempt.elapsed() >= Duration::from_secs(3) {
+            if let (Some(_), Some(cur)) = (&esp_sock, esp_addr) {
+                let (latest, last_uplink) = handle
+                    .uplink_state
+                    .read()
+                    .map(|u| (u.latest_addr, u.last_uplink))
+                    .unwrap_or((None, None));
+                let pinned = record.esp_ip_host().is_some();
+                let moved_to = latest.filter(|l| !pinned && l.ip() != cur.ip());
+                let heard_at = last_uplink.map_or(esp_connected_at, |t| t.max(esp_connected_at));
+                if let Some(new_addr) = moved_to {
+                    info!(device = %record.id, from = %cur, to = %new_addr, "ESP32 uplink moved; reconnecting");
+                    esp_sock = None;
+                    esp_addr = None;
+                    last_resolve_attempt = now - Duration::from_secs(10);
+                } else if now.saturating_duration_since(heard_at) >= UPLINK_STALE_AFTER {
+                    warn!(device = %record.id, addr = %cur, "no ESP32 uplink; re-resolving address");
+                    esp_sock = None;
+                    esp_addr = None;
+                    if let Ok(mut u) = handle.uplink_state.write() {
+                        u.latest_addr = None;
+                    }
+                    if let Ok(mut t) = handle.telemetry.write() {
+                        t.fps_rx = None;
+                    }
+                }
+            }
+
+            if esp_sock.is_none()
+                && resolve_task.is_none()
+                && last_resolve_attempt.elapsed() >= Duration::from_secs(3)
+            {
                 last_resolve_attempt = now;
-                if let Some(addr) = resolve_esp_addr(&record, &handle, udp_port).await {
+                resolve_task = Some(tokio::spawn(resolve_esp_addr(
+                    record.clone(),
+                    Arc::clone(&handle),
+                    udp_port,
+                )));
+            }
+
+            let resolved = match resolve_task.take() {
+                Some(task) if task.is_finished() => task.await.ok().flatten(),
+                other => {
+                    resolve_task = other;
+                    None
+                }
+            };
+            if esp_sock.is_none() {
+                if let Some(addr) = resolved {
                     if let Ok(sock) = UdpSocket::bind("0.0.0.0:0").await {
                         if sock.connect(addr).await.is_ok() {
                             info!(device = %record.id, addr = %addr, "connected Wire v2 UDP output");
@@ -868,6 +939,8 @@ async fn run_actor_loop(
                             }
                             esp_addr = Some(addr);
                             esp_sock = Some(sock);
+                            esp_connected_at = now;
+                            last_ctrl_push = now - Duration::from_secs(5);
                             static_repeat_left = 3;
                         }
                     }
@@ -971,8 +1044,8 @@ async fn run_actor_loop(
 }
 
 async fn resolve_esp_addr(
-    record: &DeviceRecord,
-    handle: &DeviceHandle,
+    record: DeviceRecord,
+    handle: Arc<DeviceHandle>,
     udp_port: u16,
 ) -> Option<SocketAddr> {
     if let Some(ip) = record.esp_ip_host() {
@@ -980,10 +1053,9 @@ async fn resolve_esp_addr(
             return Some(addr);
         }
     }
-    if let Ok(u) = handle.uplink_state.read() {
-        if let Some(a) = u.latest_addr {
-            return Some(SocketAddr::new(a.ip(), udp_port));
-        }
+    let latest = handle.uplink_state.read().ok().and_then(|u| u.latest_addr);
+    if let Some(a) = latest {
+        return Some(SocketAddr::new(a.ip(), udp_port));
     }
     if let Some(host) = record.mdns_host() {
         let host_owned = host.to_string();
