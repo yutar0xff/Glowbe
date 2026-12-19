@@ -7,7 +7,7 @@ use crate::scene::cue::{CueAction, CueSpec, CueStep};
 use crate::scene::layer::{
     BlendMode, DisconnectPolicy, EnvelopeSpec, LayerUpsert, LeaseSpec, SignalBinding,
 };
-use crate::sources::avatar::{AvatarConfig, AvatarEmotion, AvatarPalette};
+use crate::sources::avatar::{AvatarBehavior, AvatarConfig, AvatarEmotion, AvatarPalette};
 use crate::sources::canvas::{CanvasConfig, CanvasPrimitive};
 use crate::sources::fx::{FxKind, FxPulseSpec};
 use crate::sources::shader::ShaderConfig;
@@ -182,19 +182,19 @@ pub fn build_agent_state_cue(args: &SetAgentStateArgs, owner: &str) -> CueSpec {
             let (emotion, default_pal, aura_int, look_pitch) = match args.state {
                 AgentStateKind::Idle => (AvatarEmotion::Neutral, AvatarPalette::Cobalt, 0.20, 0.0),
                 AgentStateKind::Listening => {
-                    (AvatarEmotion::Attentive, AvatarPalette::Mint, 0.55, 4.0)
+                    (AvatarEmotion::Neutral, AvatarPalette::Mint, 0.55, 4.0)
                 }
                 AgentStateKind::Thinking => {
-                    (AvatarEmotion::Curious, AvatarPalette::Violet, 0.70, 8.0)
+                    (AvatarEmotion::Neutral, AvatarPalette::Violet, 0.70, 8.0)
                 }
                 AgentStateKind::Working => {
-                    (AvatarEmotion::Attentive, AvatarPalette::Cobalt, 0.65, -2.0)
+                    (AvatarEmotion::Neutral, AvatarPalette::Cobalt, 0.65, -2.0)
                 }
                 AgentStateKind::Speaking => {
                     (AvatarEmotion::Happy, AvatarPalette::Cobalt, 0.75, 2.0)
                 }
                 AgentStateKind::Waiting => {
-                    (AvatarEmotion::Curious, AvatarPalette::Amber, 0.45, 3.0)
+                    (AvatarEmotion::Neutral, AvatarPalette::Amber, 0.45, 3.0)
                 }
                 AgentStateKind::Success => (AvatarEmotion::Excited, AvatarPalette::Mint, 0.90, 5.0),
                 AgentStateKind::Warning => {
@@ -206,10 +206,17 @@ pub fn build_agent_state_cue(args: &SetAgentStateArgs, owner: &str) -> CueSpec {
                 }
             };
             let palette = args.palette.unwrap_or(default_pal);
+            let behavior = match args.state {
+                AgentStateKind::Thinking => AvatarBehavior::ThinkTilt,
+                AgentStateKind::Error => AvatarBehavior::GlitchJump,
+                AgentStateKind::Success => AvatarBehavior::VictoryOrbit,
+                _ => AvatarBehavior::Normal,
+            };
 
             let avatar_cfg = AvatarConfig {
                 emotion,
                 palette,
+                behavior,
                 look_pitch_deg: look_pitch,
                 aura_intensity: aura_int,
                 auto_blink: args.state != AgentStateKind::Sleeping,
@@ -300,25 +307,79 @@ pub fn build_agent_state_cue(args: &SetAgentStateArgs, owner: &str) -> CueSpec {
                 });
             }
 
+            // Continuous periodic sonar pulse while Listening
+            if args.state == AgentStateKind::Listening {
+                steps.push(CueStep {
+                    at_ms: 0,
+                    action: CueAction::UpsertLayer(LayerUpsert {
+                        id: "agent.listening_fx".into(),
+                        z: 25,
+                        owner: owner.clone(),
+                        enabled: true,
+                        opacity: 0.85,
+                        blend: BlendMode::Add,
+                        transform: Default::default(),
+                        lease: LeaseSpec {
+                            ttl_ms: args.ttl_ms,
+                            on_disconnect: DisconnectPolicy::Keep,
+                        },
+                        envelope: EnvelopeSpec {
+                            fade_in_ms: 140,
+                            fade_out_ms: 300,
+                        },
+                        bindings: vec![],
+                        source: build_listening_fx_source(),
+                    }),
+                });
+            } else {
+                steps.push(CueStep {
+                    at_ms: 0,
+                    action: CueAction::RemoveLayer {
+                        id: "agent.listening_fx".into(),
+                        fade_out_ms: Some(250),
+                    },
+                });
+            }
+
             // Trigger celebratory / alert pulse on transitions
             match args.state {
-                AgentStateKind::Success => steps.push(CueStep {
-                    at_ms: 0,
-                    action: CueAction::TriggerFx {
-                        layer_id: "fx".into(),
-                        z: 400,
-                        pulse: FxPulseSpec {
-                            kind: FxKind::Ring,
-                            yaw_deg: 0.0,
-                            pitch_deg: 90.0,
-                            color: "#22c55e".into(),
-                            amplitude: 1.2,
-                            speed: 1.3,
-                            duration_ms: 900,
-                            sigma_deg: 18.0,
+                AgentStateKind::Success => {
+                    steps.push(CueStep {
+                        at_ms: 0,
+                        action: CueAction::TriggerFx {
+                            layer_id: "fx".into(),
+                            z: 400,
+                            pulse: FxPulseSpec {
+                                kind: FxKind::Ring,
+                                yaw_deg: 0.0,
+                                pitch_deg: 90.0,
+                                color: "#22c55e".into(),
+                                amplitude: 1.2,
+                                speed: 1.3,
+                                duration_ms: 900,
+                                sigma_deg: 18.0,
+                            },
                         },
-                    },
-                }),
+                    });
+                    // Second celebration burst right as the face lands back at front in Proud pose
+                    steps.push(CueStep {
+                        at_ms: 1380,
+                        action: CueAction::TriggerFx {
+                            layer_id: "fx".into(),
+                            z: 400,
+                            pulse: FxPulseSpec {
+                                kind: FxKind::Ring,
+                                yaw_deg: 0.0,
+                                pitch_deg: 26.0,
+                                color: "#fde047".into(),
+                                amplitude: 1.15,
+                                speed: 1.5,
+                                duration_ms: 850,
+                                sigma_deg: 16.0,
+                            },
+                        },
+                    });
+                }
                 AgentStateKind::Error => steps.push(CueStep {
                     at_ms: 0,
                     action: CueAction::TriggerFx {
@@ -336,23 +397,6 @@ pub fn build_agent_state_cue(args: &SetAgentStateArgs, owner: &str) -> CueSpec {
                         },
                     },
                 }),
-                AgentStateKind::Listening => steps.push(CueStep {
-                    at_ms: 0,
-                    action: CueAction::TriggerFx {
-                        layer_id: "fx".into(),
-                        z: 400,
-                        pulse: FxPulseSpec {
-                            kind: FxKind::Ring,
-                            yaw_deg: 0.0,
-                            pitch_deg: 90.0,
-                            color: "#2dd4bf".into(),
-                            amplitude: 0.9,
-                            speed: 1.2,
-                            duration_ms: 700,
-                            sigma_deg: 15.0,
-                        },
-                    },
-                }),
                 _ => {}
             }
         }
@@ -361,6 +405,13 @@ pub fn build_agent_state_cue(args: &SetAgentStateArgs, owner: &str) -> CueSpec {
                 at_ms: 0,
                 action: CueAction::RemoveLayer {
                     id: "agent.status_ring".into(),
+                    fade_out_ms: Some(150),
+                },
+            });
+            steps.push(CueStep {
+                at_ms: 0,
+                action: CueAction::RemoveLayer {
+                    id: "agent.listening_fx".into(),
                     fade_out_ms: Some(150),
                 },
             });
@@ -661,6 +712,24 @@ fn build_status_ring_source(state: AgentStateKind, progress: Option<f32>) -> Lay
     })
 }
 
+fn build_listening_fx_source() -> LayerSource {
+    // Periodic dual sonar rings sweeping downward from north pole every ~1.9s while listening.
+    LayerSource::Shader(ShaderConfig {
+        code: "let ph1 = t * 0.526 - floor(t * 0.526);\n\
+               let ph2_in = t * 0.526 + 0.5;\n\
+               let ph2 = ph2_in - floor(ph2_in);\n\
+               let ang = (pi * 0.5 - el) / pi;\n\
+               let d1 = ang - ph1 * 1.12;\n\
+               let d2 = ang - ph2 * 1.12;\n\
+               let r1 = exp(-(d1 * d1) / 0.0055) * smoothstep(0.0, 0.08, ph1) * smoothstep(1.05, 0.55, ph1);\n\
+               let r2 = exp(-(d2 * d2) / 0.0055) * smoothstep(0.0, 0.08, ph2) * smoothstep(1.05, 0.55, ph2) * 0.55;\n\
+               let gain = 0.68 + min(rms * 0.75, 0.60);\n\
+               vec3(0.08, 0.92, 0.78) * (r1 + r2) * gain"
+            .into(),
+        params: [0.0; 8],
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -755,5 +824,125 @@ mod tests {
             );
             assert_ne!(idx0, idx1, "{state:?} spinner did not rotate over time");
         }
+    }
+
+    #[test]
+    fn listening_fx_pulses_periodically_and_idle_removes_it() {
+        let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../assets/compiled");
+        let geom = SphereGeometry::load(&dir, "geodesic-2v-60", 0.0).unwrap();
+        let signals = SignalSnapshot::default();
+        let mut buf0 = vec![[0.0f32; 4]; geom.led_count];
+        let mut buf1 = vec![[0.0f32; 4]; geom.led_count];
+
+        let listen_cue = build_agent_state_cue(
+            &SetAgentStateArgs {
+                state: AgentStateKind::Listening,
+                theme: Some(AgentTheme::Agent),
+                palette: None,
+                message: None,
+                progress: None,
+                ttl_ms: None,
+            },
+            "test",
+        );
+        let shader_cfg = listen_cue
+            .steps
+            .iter()
+            .find_map(|s| match &s.action {
+                CueAction::UpsertLayer(l) if l.id == "agent.listening_fx" => match &l.source {
+                    LayerSource::Shader(cfg) => Some(cfg),
+                    _ => None,
+                },
+                _ => None,
+            })
+            .expect("agent.listening_fx layer present");
+
+        let compiled = compile_shader(&shader_cfg.code).expect("listening fx shader compiles");
+        render_shader(
+            &compiled,
+            &shader_cfg.params,
+            &geom,
+            &signals,
+            0.25,
+            &mut buf0,
+        );
+        render_shader(
+            &compiled,
+            &shader_cfg.params,
+            &geom,
+            &signals,
+            1.15,
+            &mut buf1,
+        );
+        let lum = |p: &[f32; 4]| p[0] + p[1] + p[2];
+        let sum0: f32 = buf0.iter().map(lum).sum();
+        let sum1: f32 = buf1.iter().map(lum).sum();
+        assert!(sum0 > 5.0 && sum1 > 5.0);
+        let diff: f32 = buf0
+            .iter()
+            .zip(buf1.iter())
+            .map(|(a, b)| (a[0] - b[0]).abs() + (a[1] - b[1]).abs() + (a[2] - b[2]).abs())
+            .sum();
+        assert!(diff > 5.0, "listening sonar did not animate: diff={diff}");
+
+        let idle_cue = build_agent_state_cue(
+            &SetAgentStateArgs {
+                state: AgentStateKind::Idle,
+                theme: Some(AgentTheme::Agent),
+                palette: None,
+                message: None,
+                progress: None,
+                ttl_ms: None,
+            },
+            "test",
+        );
+        assert!(idle_cue.steps.iter().any(|s| matches!(
+            &s.action,
+            CueAction::RemoveLayer { id, .. } if id == "agent.listening_fx"
+        )));
+    }
+
+    #[test]
+    fn agent_states_assign_behaviors_and_success_celebration_fx() {
+        let cue_behavior = |state: AgentStateKind| {
+            let cue = build_agent_state_cue(
+                &SetAgentStateArgs {
+                    state,
+                    theme: Some(AgentTheme::Agent),
+                    palette: None,
+                    message: None,
+                    progress: None,
+                    ttl_ms: None,
+                },
+                "test",
+            );
+            let beh = cue
+                .steps
+                .iter()
+                .find_map(|s| match &s.action {
+                    CueAction::UpsertLayer(l) if l.id == "agent.base" => match &l.source {
+                        LayerSource::Avatar(cfg) => Some(cfg.behavior),
+                        _ => None,
+                    },
+                    _ => None,
+                })
+                .unwrap();
+            (beh, cue)
+        };
+
+        assert_eq!(
+            cue_behavior(AgentStateKind::Thinking).0,
+            AvatarBehavior::ThinkTilt
+        );
+        assert_eq!(
+            cue_behavior(AgentStateKind::Error).0,
+            AvatarBehavior::GlitchJump
+        );
+        let (ok_beh, ok_cue) = cue_behavior(AgentStateKind::Success);
+        assert_eq!(ok_beh, AvatarBehavior::VictoryOrbit);
+        assert!(ok_cue
+            .steps
+            .iter()
+            .any(|s| { s.at_ms >= 1300 && matches!(&s.action, CueAction::TriggerFx { .. }) }));
     }
 }

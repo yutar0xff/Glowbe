@@ -176,7 +176,13 @@ export function LayersPanel({
               z: 120,
               owner: 'studio-web',
               lease: { ttlMs: 5000, onDisconnect: 'keep' },
-              source: { kind: 'avatar', emotion: 'thinking', palette: 'violet', lookYawDeg: -22 },
+              source: {
+                kind: 'avatar',
+                emotion: 'neutral',
+                behavior: 'thinkTilt',
+                palette: 'violet',
+                lookYawDeg: -22,
+              },
             },
             {
               atMs: 2200,

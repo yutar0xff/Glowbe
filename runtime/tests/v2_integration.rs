@@ -86,7 +86,16 @@ async fn http_v2_mcp_and_snapshot_end_to_end() {
     let (st, body) = raw_http(&addr.to_string(), "GET", "/v2/catalog", None).await;
     assert_eq!(st, 200);
     let cat: Value = serde_json::from_slice(&body).unwrap();
-    assert_eq!(cat["emotions"].as_array().unwrap().len(), 16);
+    let emotions: Vec<&str> = cat["emotions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|v| v.as_str())
+        .collect();
+    assert_eq!(emotions.len(), 15);
+    assert!(emotions.contains(&"love"));
+    assert!(!emotions.contains(&"attentive"));
+    assert!(!emotions.contains(&"curious"));
     assert_eq!(cat["shaderPresets"].as_array().unwrap().len(), 6);
 
     let (st, devs_body) = raw_http(&addr.to_string(), "GET", "/v2/devices", None).await;
@@ -118,6 +127,26 @@ async fn http_v2_mcp_and_snapshot_end_to_end() {
     )
     .await;
     assert_eq!(st, 200);
+
+    let (st, _) = raw_http(
+        &addr.to_string(),
+        "POST",
+        "/v2/devices/default/agent/express",
+        Some(json!({ "emotion": "love", "palette": "cobalt" })),
+    )
+    .await;
+    assert_eq!(st, 200);
+
+    for removed in ["attentive", "curious"] {
+        let (st, _) = raw_http(
+            &addr.to_string(),
+            "POST",
+            "/v2/devices/default/agent/express",
+            Some(json!({ "emotion": removed })),
+        )
+        .await;
+        assert_ne!(st, 200, "removed emotion {removed} must be rejected");
+    }
 
     let (st, _) = raw_http(
         &addr.to_string(),

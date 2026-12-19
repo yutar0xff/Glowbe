@@ -45,7 +45,7 @@ Or standalone single-process stdio mode (`glowbe-runtime mcp-stdio config.toml`)
 | `glowbe_list_devices` | List physical ESP32 and virtual spheres + discovered Wire v2 devices |
 | `glowbe_get_scene` | Inspect active layer stack, TTLs, and device telemetry |
 | `glowbe_set_agent_state` | Set semantic AI state (`idle`, `listening`, `thinking`, `working`, `speaking`, `waiting`, `success`, `warning`, `error`, `sleeping`) with `agent` or `orb` theme |
-| `glowbe_express` | Set Agent avatar emotion (16 emotions), palette (10 palettes), and gaze direction |
+| `glowbe_express` | Set Agent avatar emotion (15 emotions), palette (10 palettes), and gaze direction |
 | `glowbe_look_at` | Orient avatar gaze toward `(yawDeg, pitchDeg)` |
 | `glowbe_notify` | Show transient notification overlay (`info`, `success`, `warning`, `error`) |
 | `glowbe_run_shader` | Compile and run custom Spherical Shader DSL code or a built-in preset |

@@ -25,7 +25,7 @@ DAWs / Creative Coding (Python / Max)    ── OSC :9000 / UDP :49160 ───
 | **L1** | Live Binary Stream | `runtime/src/sources/stream.rs`, `protocol.rs`: zero-copy `GB2B` UDP (`49160`) and `/v2/ws` streaming (`STREAM_EQUIRECT` RGB888/RGB565/JPEG, `STREAM_LEDS`, `AUDIO_PCM`, `SIGNAL_BATCH`) |
 | **L2** | Code-as-Light Shader VM | `runtime/src/sources/shader.rs`: pure-Rust safe bytecode compiler + stack VM with spherical coords, 3D `noise3`/`fbm3`, audio uniforms, and 6 presets |
 | **L3** | Declarative Vector Canvas | `runtime/src/sources/canvas.rs`: spherical SDF primitives (`dot`, `ring`, `polyline`, `fillBand`, `progressRing`, `gradientCap`) |
-| **L4** | Semantic Agent & Persona | `runtime/src/sources/avatar.rs`, `runtime/src/agent/mod.rs`: 16-emotion SDF Agent avatar with spring physics, gaze, Living Idle, and 10 AI agent states |
+| **L4** | Semantic Agent & Persona | `runtime/src/sources/avatar.rs`, `runtime/src/agent/mod.rs`: 15-emotion SDF Agent avatar with spring physics, gaze, Living Idle, and 10 AI agent states |
 
 ---
 

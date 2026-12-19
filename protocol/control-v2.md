@@ -8,7 +8,7 @@ All `/v2/*` routes support permissive CORS (`OPTIONS` preflight included). Machi
 
 ### Core Endpoints
 - `GET /health` -> `"ok"`
-- `GET /v2/catalog` -> Available emotions (16), palettes (10), agentStates (10), themes (`agent`, `orb`), built-in `shaderPresets` (6), `blendModes`, `layerSources`, `audioPatterns`, `audioPalettes`.
+- `GET /v2/catalog` -> Available emotions (15), palettes (10), agentStates (10), themes (`agent`, `orb`), built-in `shaderPresets` (6), `blendModes`, `layerSources`, `audioPatterns`, `audioPalettes`.
 - `GET /v2/devices` | `POST /v2/devices` | `PATCH /v2/devices/{id}` | `DELETE /v2/devices/{id}`
 - `GET /v2/devices/{id}/scene` -> Active Z-order layer stack, cue count, device geometry bounds, telemetry, uptime.
 - `GET /v2/devices/{id}/snapshot.png?view=front|equirect&yawOffsetDeg=0` -> Instant PNG render (used for Studio inspection and AI Vision/MCP feedback).
@@ -78,7 +78,7 @@ Set `GLOWBE_URL` (default `http://127.0.0.1:8748`):
 glowbe-ctl devices
 glowbe-ctl catalog
 glowbe-ctl state thinking --theme agent --palette violet
-glowbe-ctl express curious --yaw 25 --pitch 10
+glowbe-ctl express love --yaw 10 --pitch 5
 glowbe-ctl shader aurora-borealis
 glowbe-ctl snapshot out.png --view front
 glowbe-ctl mcp   # stdio JSON-RPC bridge to GLOWBE_URL/mcp

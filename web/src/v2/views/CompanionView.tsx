@@ -361,7 +361,7 @@ export function CompanionView({
         </div>
       </section>
 
-      {/* Emotions Grid (16) */}
+      {/* Emotions Grid (15) */}
       <section className="space-y-2.5">
         <h3 className="text-xs font-semibold tracking-wider text-muted-foreground uppercase">
           {t('companion.emotions')}
