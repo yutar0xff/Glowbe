@@ -16,7 +16,7 @@ export function newCustomLayoutId(): string {
 }
 
 export async function fetchLayoutCatalog(): Promise<CompiledLayoutSummary[]> {
-  const res = await fetch(`${API_BASE}/api/v1/layouts`)
+  const res = await fetch(`${API_BASE}/v2/layouts`)
   if (!res.ok) {
     const body = (await res.json().catch(() => ({}))) as { error?: string }
     throw new Error(body.error ?? `Could not list profiles (${res.status})`)
@@ -25,7 +25,7 @@ export async function fetchLayoutCatalog(): Promise<CompiledLayoutSummary[]> {
 }
 
 export async function fetchLayoutSource(layoutId: string): Promise<GlowbeLayout> {
-  const res = await fetch(`${API_BASE}/api/v1/layouts/${encodeURIComponent(layoutId)}/source`)
+  const res = await fetch(`${API_BASE}/v2/layouts/${encodeURIComponent(layoutId)}/source`)
   if (!res.ok) {
     const body = (await res.json().catch(() => ({}))) as { error?: string }
     throw new Error(body.error ?? `Could not load profile (${res.status})`)
@@ -34,7 +34,7 @@ export async function fetchLayoutSource(layoutId: string): Promise<GlowbeLayout>
 }
 
 export async function createChainProfile(layout: GlowbeLayout): Promise<SaveLayoutResponse> {
-  const res = await fetch(`${API_BASE}/api/v1/layouts`, {
+  const res = await fetch(`${API_BASE}/v2/layouts`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(layout),
@@ -50,7 +50,7 @@ export async function updateChainProfile(
   layoutId: string,
   layout: GlowbeLayout,
 ): Promise<SaveLayoutResponse> {
-  const res = await fetch(`${API_BASE}/api/v1/layouts/${encodeURIComponent(layoutId)}/source`, {
+  const res = await fetch(`${API_BASE}/v2/layouts/${encodeURIComponent(layoutId)}/source`, {
     method: 'PUT',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(layout),
@@ -63,7 +63,7 @@ export async function updateChainProfile(
 }
 
 export async function deleteChainProfile(layoutId: string): Promise<void> {
-  const res = await fetch(`${API_BASE}/api/v1/layouts/${encodeURIComponent(layoutId)}`, {
+  const res = await fetch(`${API_BASE}/v2/layouts/${encodeURIComponent(layoutId)}`, {
     method: 'DELETE',
   })
   if (!res.ok) {
@@ -80,7 +80,7 @@ export async function duplicateChainProfile(
   const row = catalog.find((r) => r.layoutId === sourceLayoutId)
   if (row?.sourceKind === 'preset') {
     const res = await fetch(
-      `${API_BASE}/api/v1/layouts/${encodeURIComponent(sourceLayoutId)}/duplicate`,
+      `${API_BASE}/v2/layouts/${encodeURIComponent(sourceLayoutId)}/duplicate`,
       {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },

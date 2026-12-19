@@ -17,9 +17,15 @@ function downsampleMono(input: Float32Array, fromRate: number, toRate: number): 
   return out
 }
 
-function encodeF32Le(samples: Float32Array): ArrayBuffer {
-  const buf = new ArrayBuffer(samples.length * 4)
-  const view = new DataView(buf)
+function encodeGb2bAudioPcm(samples: Float32Array): ArrayBuffer {
+  const buf = new ArrayBuffer(5 + samples.length * 4)
+  const u8 = new Uint8Array(buf)
+  u8[0] = 0x47 // G
+  u8[1] = 0x42 // B
+  u8[2] = 0x32 // 2
+  u8[3] = 0x42 // B
+  u8[4] = 0x03 // AUDIO_PCM
+  const view = new DataView(buf, 5)
   for (let i = 0; i < samples.length; i++) {
     view.setFloat32(i * 4, samples[i]!, true)
   }
@@ -94,7 +100,7 @@ export async function startIngestTap(
 ): Promise<IngestTap> {
   const silentOutput = opts?.silentOutput ?? source instanceof MediaStream
   const ctx = new AudioContext({ latencyHint: 'interactive' })
-  const ws = new WebSocket(resolveGlowbeWsUrl(null, '/api/v1/ws/audio-ingest'))
+  const ws = new WebSocket(resolveGlowbeWsUrl(null, '/v2/ws'))
   ws.binaryType = 'arraybuffer'
 
   await new Promise<void>((resolve, reject) => {
@@ -142,7 +148,7 @@ export async function startIngestTap(
       }
     }
     const pcm = downsampleMono(mono, ctx.sampleRate, TARGET_RATE)
-    ws.send(encodeF32Le(pcm))
+    ws.send(encodeGb2bAudioPcm(pcm))
   }
 
   srcNode.connect(processor)

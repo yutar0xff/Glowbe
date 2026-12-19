@@ -151,7 +151,7 @@ export function ChainProfileEditorPage() {
       setError(null)
       try {
         if (!routeId) throw new Error('Missing profile id')
-        const res = await fetch(`${API_BASE}/api/v1/layouts/${encodeURIComponent(routeId)}/source`)
+        const res = await fetch(`${API_BASE}/v2/layouts/${encodeURIComponent(routeId)}/source`)
         if (!res.ok) {
           const body = (await res.json().catch(() => ({}))) as { error?: string }
           throw new Error(body.error ?? `HTTP ${res.status}`)
@@ -189,7 +189,7 @@ export function ChainProfileEditorPage() {
       setError(null)
       try {
         const presetId = selectedProfileId || DEFAULT_LAYOUT_ID
-        const res = await fetch(`${API_BASE}/api/v1/layouts/${encodeURIComponent(presetId)}/source`)
+        const res = await fetch(`${API_BASE}/v2/layouts/${encodeURIComponent(presetId)}/source`)
         if (!res.ok) {
           const body = (await res.json().catch(() => ({}))) as { error?: string }
           throw new Error(body.error ?? `HTTP ${res.status}`)

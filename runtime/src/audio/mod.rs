@@ -13,5 +13,5 @@ pub use render::{render_visualizer, RenderInput, VisualizerSceneState};
 pub use types::AudioInputKind;
 pub use types::{
     AudioInputDevice, AudioPlatformInfo, AudioVisualizerPalette, AudioVisualizerParams,
-    AudioVisualizerPattern, AudioVisualizerSnapshot,
+    AudioVisualizerPattern, AudioVisualizerSnapshot, BAND_COUNT,
 };

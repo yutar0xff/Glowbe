@@ -1,7 +1,4 @@
-//! Low-resolution equirectangular RGB buffers (layout-independent).
-
-pub const DEFAULT_WIDTH: u32 = 256;
-pub const DEFAULT_HEIGHT: u32 = 128;
+//! Low-resolution equirectangular RGB sampling helper.
 
 /// Bilinear sample from a single equirect RGB frame (`width * height * 3` bytes).
 pub fn sample_bilinear_rgb(frame: &[u8], width: u32, height: u32, u: f32, v: f32) -> [u8; 3] {
@@ -39,20 +36,6 @@ fn lerp2(c00: u8, c10: u8, c01: u8, c11: u8, tx: f32, ty: f32) -> u8 {
     let top = c00 as f32 * (1.0 - tx) + c10 as f32 * tx;
     let bottom = c01 as f32 * (1.0 - tx) + c11 as f32 * tx;
     (top * (1.0 - ty) + bottom * ty).round().clamp(0.0, 255.0) as u8
-}
-
-/// Resize an RGBA image to the default equirect resolution and pack as raw RGB.
-pub fn rgba_to_equirect_rgb(img: &image::RgbaImage, width: u32, height: u32) -> Vec<u8> {
-    let resized =
-        image::imageops::resize(img, width, height, image::imageops::FilterType::Triangle);
-    let mut out = vec![0u8; (width * height * 3) as usize];
-    for (x, y, pixel) in resized.enumerate_pixels() {
-        let o = ((y * width + x) * 3) as usize;
-        out[o] = pixel[0];
-        out[o + 1] = pixel[1];
-        out[o + 2] = pixel[2];
-    }
-    out
 }
 
 #[cfg(test)]

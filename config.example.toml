@@ -1,28 +1,29 @@
-# Glowbe runtime — copy to `config.toml` and edit as needed (2.4 GHz LAN).
-#
-# Devices live in `assets/devices.json` (Git-ignored). On first run, if that file
-# is missing, the runtime creates it with two demo entries (15 / 60 panels), same
-# as `assets/devices.json.example`. Edit in Studio or by hand; use mdnsHostname
-# (service `_glowbe._udp`) or espIp when discovery is unavailable.
+# Glowbe v2 runtime configuration.
 
-[assets]
-# Defaults: repo `assets/compiled`, `assets/clips`, `assets/uploads`, …
-# compiled_dir = "/var/lib/glowbe/compiled"
-# clips_dir = "/var/lib/glowbe/clips"
-# uploads_dir = "/var/lib/glowbe/uploads"
+[server]
+bind = "0.0.0.0:8748"
 
 [output]
 udp_port = 49152
 status_port = 49153
 
-[modes]
-default = "idle"
+[ingest]
+udp_stream_port = 49160
+osc_port = 9000
+osc_enabled = true
 
-[server]
-bind = "0.0.0.0:8748"
+[assets]
+# Relative paths resolve from current working directory; omit to use repo root defaults.
+# compiled_dir = "/var/lib/glowbe/compiled"
+# media_library_dir = "/var/lib/glowbe/media_library"
+# devices_path = "/var/lib/glowbe/devices.json"
+# text_font_path = "assets/text/NotoSansJP.ttf"
 
-# Optional PipeWire capture on the runtime host (Linux). Leave unset to select in Studio.
-# Unused while browser tab-audio ingest is active.
-# [audio]
+[audio]
+# Optional PipeWire node.name to capture on startup (Linux).
 # default_input = "alsa_input.usb-example.mono-fallback"
-# analysis_hz = 60
+analysis_hz = 60
+
+[defaults]
+theme = "agent"
+agent_state = "idle"

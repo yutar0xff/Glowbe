@@ -1,82 +1,28 @@
-# Glowbe — リリース概要
+# Glowbe v2 — Feature & Component Summary
 
-> **役割:** 本リリースに含まれる機能の一覧。  
-> 設計: [`ARCHITECTURE.md`](ARCHITECTURE.md) · セットアップ: [`GETTING_STARTED.md`](GETTING_STARTED.md) · API: [`../protocol/control-api.md`](../protocol/control-api.md)
-
----
-
-## 1. 概要
-
-| 項目 | 内容 |
-|------|------|
-| ランタイム | ループクリップ・メディア変換・**mate** 顔レンダラ・HTTP/WS API |
-| ファーム | ESP32 · UDP 受信 · NeoPixelBus I2S0 並列 · デュアルタスク（受信/表示） |
-| Web | **Glowbe Studio** — Loop / Interactive / Idle / Mate · クリップ管理 · Chain profile エディタ |
-| レイアウト | **15panels** `icosahedron-15`（225 LED）· **60panels** `geodesic-2v-60`（1260 LED） |
-| ハードウェア | `hardware/pcb/` に EasyEDA **v2.2.47** の `.eprj`（Gerber はローカルエクスポート） |
+> **Design**: [`ARCHITECTURE.md`](ARCHITECTURE.md) · **Wire v2**: [`../protocol/wire-v2.md`](../protocol/wire-v2.md) · **Control API**: [`../protocol/control-v2.md`](../protocol/control-v2.md)
 
 ---
 
-## 2. コンポーネント
+## 1. Overview
 
-| コンポーネント | パス |
-|----------------|------|
-| Rust ランタイム | `runtime/` |
-| Web クライアント | `web/` |
-| ESP32 ファーム | `firmware/esp32/` |
-| レイアウト・コンパイル | `config/layouts/`, `tools/layout-compile.ts`, `packages/core/` |
-| プロトコル | `protocol/` |
-| 基板 | `hardware/pcb/` |
-| ベンチ | `tools/bench-udp.mjs`, [`BENCHMARK.md`](BENCHMARK.md) |
+| Component | Description |
+| :--- | :--- |
+| **Rust Runtime (`runtime/`)** | Per-device `DeviceActor`, Z-order Linear-RGB `Compositor`, `CueScheduler`, `SignalBus`, Agent 16-emotion SDF `Avatar`, Spherical Shader DSL VM, `Canvas`, `StreamHub`, HTTP `/v2/*`, WebSocket `/v2/ws` (`JSON-RPC 2.0` + `GB2B`), native MCP (`POST /mcp` + stdio), OSC `:9000`, UDP Ingest `:49160` |
+| **CLI (`glowbe-ctl`)** | Terminal control & `mcp` stdio bridge (`runtime/src/bin/glowbe_ctl.rs`) |
+| **ESP32 Firmware (`firmware/esp32/`)** | Wire v2 UDP receiver (RGB888/RGB565, Low-Latency mode), double-buffered I2S0 parallel NeoPixelBus output (`15panels`/`60panels`), correlated spatial ABL dithering, TLV control, `HELLO` discovery, 42-byte `STATUS`, `INPUT_EVENT` sensor hook (`glowbe_sensor.h`) |
+| **Web Studio v2 (`web/`)** | Spatial Studio with live 60fps `GB2B` 3D sphere viewport, tap-to-FX/lookAt, Everyday (`/`) & Developer (`/dev`) modes, Media & YouTube projection, JA/EN i18n, Dark/Light theme, PWA (`Glowbe Studio`), and Chain Profile editor (`/chain-profiles`) |
+| **Layouts** | `icosahedron-15` (225 LEDs, `15panels`), `geodesic-2v-60` (1260 LEDs, `60panels`), and custom Chain Profiles |
 
 ---
 
-## 3. 出力モード
+## 2. Expressive Capabilities
 
-| モード | id | 概要 |
-|--------|-----|------|
-| Idle | `idle` | 黒フレーム送出 |
-| ループ | `loop` | クリップを UV サンプリングして再生 |
-| インタラクティブ | `interactive` | WS タップでリップル等 |
-| Mate | `mate` | 60panels 向け SDF 顔（[`MATE.md`](MATE.md)） |
-| Text | `text` | 球面テキストフロー |
-| Audio Visualizer | `audio-visualizer` | PipeWire／タブ ingest → 球面シーン（Radial / Aurora / Orbital / Impact / Bars / Wobbly） |
-| Presence | `presence` | HTTP `wake` / `down`：北極／南極 random ring + mate neutral フェード。down 完了後は wake 前モードへ復帰。Studio UI なし |
-
----
-
-## 4. 主な API
-
-| エンドポイント | 用途 |
-|----------------|------|
-| `GET /api/v1/state` | 状態・fps・レイアウト |
-| `POST /api/v1/mode` | モード切替 |
-| `POST /api/v1/presence/effect` | presence の wake / down |
-| `GET/POST /api/v1/layouts/*` | レイアウト catalog・CRUD・コンパイル |
-| `GET /api/v1/clips` · `POST /api/v1/loop/select` | クリップ一覧・再生選択 |
-| `POST /api/v1/media/*` | 画像/ZIP/動画 → クリップ変換 |
-| `GET /api/v1/mate/*` · WS `mate` | 表情・呼吸・ライブ制御 |
-| `GET/POST /api/v1/audio/*` | PipeWire 入力・ビジュアライザー |
-| `GET /api/v1/ws` | state · interactive · preview · layout UV |
-
-詳細: [`protocol/control-api.md`](../protocol/control-api.md)
-
----
-
-## 5. プロトコルメモ
-
-- **論理 RGB**（R,G,B）で FRAME 送出。GRB 変換はファームの NeoPixelBus が担当。
-- **STATUS** 20 バイト推奨（末尾 `layout_hash`）。不一致時 `layoutMismatch`。
-- 欠落フレーム時は前フレーム保持（自動消灯しない）。
-
----
-
-## 6. セットアップ
-
-[`GETTING_STARTED.md`](GETTING_STARTED.md) を参照。
-
-**運用上の注意:**
-
-- ESP32 ファームは NeoPixelBus I2S0 並列（[`firmware/LED-OUTPUT.md`](firmware/LED-OUTPUT.md)）。
-- ピクセルはランタイムのみが生成する（単一ライター原則）。
-- Mate は **60panels**（`geodesic-2v-60`）のみ。15panels では提供しない。
+| Feature | Details | Reference |
+| :--- | :--- | :--- |
+| **Agent Avatar** | 16 continuous SDF emotions, 10 palettes, spring physics, eye-lead gaze, autonomous blink/breathing/Living Idle, SignalBus viseme mouth | [`AVATAR.md`](AVATAR.md) |
+| **AI Semantic Facade** | 10 agent states (`idle` .. `sleeping`), `agent` & `orb` themes, notifications | [`AVATAR.md`](AVATAR.md) |
+| **Spherical Shader DSL** | Sandboxed stack VM, 3D `noise3`/`fbm3`, audio uniforms, 6 built-in presets | [`SHADER_DSL.md`](SHADER_DSL.md) |
+| **Declarative Canvas** | `dot`, `ring`, `polyline`, `fillBand`, `progressRing`, `gradientCap` | [`../protocol/control-v2.md`](../protocol/control-v2.md) |
+| **MCP Integration** | 13 tools + 4 resources including `glowbe_get_snapshot` PNG inspection | [`MCP.md`](MCP.md) |
+| **Media, Text & Audio** | Media Library + YouTube 4-mode spherical projection, geodesic FX rings/spots, text marquee, PipeWire + Tab Audio visualizer | [`../protocol/control-v2.md`](../protocol/control-v2.md) |

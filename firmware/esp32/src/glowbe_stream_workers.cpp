@@ -3,11 +3,12 @@
 #include <ESPmDNS.h>
 #include <cstring>
 
+#include "glowbe_dither.h"
 #include "glowbe_frame_queue.h"
 #include "glowbe_local_playout.h"
-#include "glowbe_playout.h"
+#include "glowbe_sensor.h"
 #include "glowbe_udp.h"
-#include "glowbe_wire.h"
+#include "glowbe_wire_v2.h"
 #include "led_driver.h"
 
 #if __has_include("wifi_config.h")
@@ -18,8 +19,22 @@
 #define GLOWBE_MDNS_HOSTNAME "glowbe-proto"
 #endif
 
+#ifdef GLOWBE_ENV_MDNS_HOSTNAME
+constexpr const char* kMdnsHostname = GLOWBE_ENV_MDNS_HOSTNAME;
+#else
+constexpr const char* kMdnsHostname = GLOWBE_MDNS_HOSTNAME;
+#endif
+
 #ifndef GLOWBE_LINK_ECONOMY_AFTER_MS
 #define GLOWBE_LINK_ECONOMY_AFTER_MS 2500
+#endif
+
+#ifndef GLOWBE_FW_MAJOR
+#define GLOWBE_FW_MAJOR 2
+#endif
+
+#ifndef GLOWBE_FW_MINOR
+#define GLOWBE_FW_MINOR 1
 #endif
 
 namespace glowbe::stream {
@@ -28,13 +43,14 @@ namespace {
 constexpr uint16_t kUdpPort = 49152;
 constexpr uint16_t kStatusPort = 49153;
 constexpr uint32_t kLinkStaleLogMs = 10000;
-constexpr uint32_t kLinkEconomyAfterMs = GLOWBE_LINK_ECONOMY_AFTER_MS;
 constexpr uint16_t kMaxPacketsPerRecvBurst = 64;
-constexpr uint32_t kEconomyRecvIdleMs = 5;
+constexpr uint16_t kMaxFps = 200;
 
-glowbe::wire::FrameAssembler assembler(GLOWBE_LED_COUNT);
-glowbe::playout::Ring g_playout;
+glowbe::wire_v2::FrameAssembler<GLOWBE_LED_COUNT> assembler;
 glowbe::frame_queue::Queue g_frame_queue;
+glowbe::frame_queue::FrameSlot g_led_slot;
+glowbe::frame_queue::FrameSlot g_next_slot;
+glowbe::dither::SpatialAblDither<GLOWBE_LED_COUNT> g_dither;
 
 TaskHandle_t g_udp_task = nullptr;
 TaskHandle_t g_led_task = nullptr;
@@ -48,22 +64,30 @@ volatile uint32_t last_udp_rx_ms = 0;
 volatile uint32_t fps_window_start = 0;
 volatile uint16_t fps_window_count = 0;
 volatile uint16_t fps_rx_x10 = 0;
+volatile uint32_t acked_ctrl_seq = 0;
+volatile uint32_t last_frame_ts_us = 0;
+volatile uint32_t identify_until_ms = 0;
+volatile uint32_t input_event_seq = 0;
 volatile bool link_economy = false;
 volatile uint32_t wifi_ready_ms = 0;
 volatile int8_t link_mode_request = -1;
+volatile uint32_t fallback_timeout_ms = GLOWBE_LINK_ECONOMY_AFTER_MS;
+volatile uint8_t configured_offline_mode = glowbe::local::kModeStream;
+alignas(4) uint8_t last_applied_buf[glowbe::wire_v2::FrameAssembler<GLOWBE_LED_COUNT>::kMaxBytes];
+size_t last_applied_len = 0;
+uint8_t last_applied_brightness = 255;
+uint8_t last_applied_flags = 0;
+uint8_t last_applied_format = 255;
 
 bool stream_up = false;
 
 IPAddress last_peer;
 volatile bool have_last_peer = false;
 
-alignas(4) uint8_t last_ingested_rgb[glowbe::playout::Ring::kRgbBytes];
-bool have_last_ingested = false;
-
-alignas(4) uint8_t last_applied_rgb[glowbe::playout::Ring::kRgbBytes];
-bool have_last_applied = false;
-
-alignas(4) uint8_t led_task_rgb[glowbe::playout::Ring::kRgbBytes];
+uint64_t deviceUid() {
+  uint64_t mac = ESP.getEfuseMac();
+  return mac;
+}
 
 void closeUdp() {
   if (glowbe::udp::fd() >= 0) {
@@ -83,12 +107,10 @@ bool listenUdp(bool force_rebind) {
     Serial.printf("UDP listen failed on port %u (errno=%d)\n", kUdpPort, errno);
     return false;
   }
-  Serial.printf("UDP %s:%u (fd=%d)\n", WiFi.localIP().toString().c_str(), kUdpPort,
+  Serial.printf("UDP v2 %s:%u (fd=%d)\n", WiFi.localIP().toString().c_str(), kUdpPort,
                 glowbe::udp::fd());
   return true;
 }
-
-void enqueueFrameForDisplay(const uint8_t* rgb) { g_frame_queue.push(rgb); }
 
 void flushFpsWindow(uint32_t now) {
   if (fps_window_start == 0 || now - fps_window_start < 1000) {
@@ -99,8 +121,9 @@ void flushFpsWindow(uint32_t now) {
   fps_window_count = 0;
 }
 
-void noteFrameRx() {
+void noteFrameRx(uint32_t frame_ts_us) {
   frames_rx++;
+  last_frame_ts_us = frame_ts_us;
   const uint32_t now = millis();
   if (fps_window_start == 0) {
     fps_window_start = now;
@@ -115,9 +138,9 @@ void applyLinkEconomy(bool economy) {
     return;
   }
   link_economy = economy;
-  WiFi.setSleep(economy);
-  Serial.printf("link: %s (wifi modem sleep %s)\n", economy ? "economy" : "active",
-                economy ? "on" : "off");
+  // Mains-powered sphere: keep Wi-Fi modem sleep disabled so AP never stalls incoming UDP bursts.
+  WiFi.setSleep(false);
+  Serial.printf("link: %s\n", economy ? "economy" : "active");
 }
 
 void requestLinkEconomy(bool economy) { link_mode_request = economy ? 1 : 0; }
@@ -130,17 +153,18 @@ void noteLinkTraffic() {
 }
 
 void deliverCompleteFrame() {
-  const uint8_t* rgb = assembler.buffer();
-  const size_t n = glowbe::playout::Ring::kRgbBytes;
-  if (have_last_ingested && memcmp(rgb, last_ingested_rgb, n) == 0) {
-    noteFrameRx();
-    return;
+  const uint8_t fmt = assembler.pixel_format();
+  const uint8_t bright = assembler.brightness();
+  const uint8_t flags = assembler.flags();
+  const uint32_t ts_us = assembler.timestamp_us();
+  const uint8_t* payload = assembler.buffer();
+  const size_t len = assembler.expected_bytes();
+
+  if (flags & glowbe::wire_v2::kFlagClearQueue) {
+    g_frame_queue.reset();
   }
-  memcpy(last_ingested_rgb, rgb, n);
-  have_last_ingested = true;
-  g_playout.reset();
-  g_playout.push(rgb, enqueueFrameForDisplay);
-  noteFrameRx();
+  g_frame_queue.push(fmt, bright, flags, ts_us, payload, len);
+  noteFrameRx(ts_us);
 }
 
 void processUdpPacket(const uint8_t* buf, int n, const IPAddress& from) {
@@ -151,67 +175,66 @@ void processUdpPacket(const uint8_t* buf, int n, const IPAddress& from) {
 
   noteLinkTraffic();
 
-  if (n >= static_cast<int>(glowbe::wire::kHeaderSize) && buf[0] == glowbe::wire::kMagic0 &&
-      buf[1] == glowbe::wire::kMagic1 && buf[2] == glowbe::wire::kVersion &&
-      buf[3] == glowbe::wire::kMsgLink) {
-    bool active = true;
-    if (glowbe::wire::parseLink(buf, static_cast<size_t>(n), active)) {
-      // Onboard offline playout needs a wake radio; ignore economy hints while local is on.
-      if (glowbe::local::active()) {
-        requestLinkEconomy(false);
-      } else {
-        requestLinkEconomy(!active);
-      }
-    } else {
-      drops++;
-    }
-    return;
-  }
-
-  if (n >= static_cast<int>(glowbe::wire::kHeaderSize) && buf[0] == glowbe::wire::kMagic0 &&
-      buf[1] == glowbe::wire::kMagic1 && buf[2] == glowbe::wire::kVersion &&
-      buf[3] == glowbe::wire::kMsgLocal) {
-    bool playout = false;
-    uint8_t brightness_u8 = 255;
-    if (glowbe::wire::parseLocal(buf, static_cast<size_t>(n), playout, brightness_u8)) {
-      // Brightness applies even when playout flag is unchanged (slider while Offline).
-      glowbe::local::setBrightnessU8(brightness_u8);
-      const bool was = glowbe::local::active();
-      if (playout == was) {
-        return;
-      }
-      Serial.printf("LOCAL rx playout=%u (was=%u) bright=%u\n", playout ? 1u : 0u, was ? 1u : 0u,
-                    static_cast<unsigned>(brightness_u8));
-      glowbe::local::setActive(playout);
-      if (playout) {
-        glowbe::local::resetPlaylist(millis());
-        g_playout.reset();
-        assembler.reset();
-      }
-    } else {
-      drops++;
-    }
-    return;
-  }
-
-  // While onboard playlist runs, ignore FRAME traffic (LOCAL/STATUS still handled).
-  if (glowbe::local::active()) {
-    return;
-  }
-
-  glowbe::wire::FrameHeader hdr;
-  if (glowbe::wire::parseHeader(buf, static_cast<size_t>(n), hdr)) {
-    const uint8_t* payload = buf + glowbe::wire::kHeaderSize;
-    if (assembler.ingest(hdr, payload, GLOWBE_LED_COUNT)) {
-      deliverCompleteFrame();
-    }
-  } else {
+  if (!glowbe::wire_v2::isWireV2Header(buf, static_cast<size_t>(n))) {
     drops++;
+    return;
   }
+
+  const uint8_t msg_type = buf[3];
+  if (msg_type == glowbe::wire_v2::kMsgControl) {
+    glowbe::wire_v2::ControlUpdate ctrl;
+    if (!glowbe::wire_v2::parseControl(buf, static_cast<size_t>(n), ctrl)) {
+      drops++;
+      return;
+    }
+    if (ctrl.has_link_mode) {
+      requestLinkEconomy(!ctrl.link_active);
+    }
+    if (ctrl.has_offline_mode) {
+      configured_offline_mode = ctrl.offline_mode;
+      if (ctrl.offline_mode == glowbe::local::kModeStream) {
+        glowbe::local::setMode(glowbe::local::kModeStream);
+      }
+    }
+    if (ctrl.has_fallback_timeout && ctrl.fallback_timeout_ms >= 500) {
+      fallback_timeout_ms = ctrl.fallback_timeout_ms;
+    }
+    if (ctrl.has_brightness) {
+      glowbe::local::setBrightnessU8(ctrl.brightness);
+    }
+    if (ctrl.has_identify) {
+      identify_until_ms = ctrl.identify ? (millis() + 3000) : 0;
+    }
+    if (ctrl.ctrl_seq != acked_ctrl_seq) {
+      acked_ctrl_seq = ctrl.ctrl_seq;
+      sendStatusToPeer();
+    }
+    return;
+  }
+
+  if (msg_type == glowbe::wire_v2::kMsgFrame) {
+    // Live frame cancels fallback local mode immediately
+    if (glowbe::local::active()) {
+      glowbe::local::setMode(glowbe::local::kModeStream);
+    }
+    glowbe::wire_v2::FrameHeader hdr;
+    if (glowbe::wire_v2::parseFrameHeader(buf, static_cast<size_t>(n), hdr)) {
+      const uint8_t* payload = buf + glowbe::wire_v2::kFrameHeaderSize;
+      const size_t payload_len = static_cast<size_t>(n) - glowbe::wire_v2::kFrameHeaderSize;
+      if (assembler.ingest(hdr, payload, payload_len)) {
+        deliverCompleteFrame();
+      }
+    } else {
+      drops++;
+    }
+    return;
+  }
+
+  drops++;
 }
 
 void udpRecvTask(void*) {
-  uint8_t buf[glowbe::wire::kHeaderSize + glowbe::wire::kMaxChunkPayload];
+  uint8_t buf[glowbe::wire_v2::kFrameHeaderSize + glowbe::wire_v2::kMaxChunkPayload];
   IPAddress from;
 
   for (;;) {
@@ -220,8 +243,21 @@ void udpRecvTask(void*) {
       continue;
     }
 
-    uint16_t packets_processed = 0;
-    while (packets_processed < kMaxPacketsPerRecvBurst) {
+    // Block in lwIP select() until packet arrives (sub-ms wake latency) or 20ms timeout.
+    const int first = glowbe::udp::recvBlocking(buf, sizeof(buf), 20, &from);
+    if (first == -2) {
+      udp_errors++;
+      listenUdp(true);
+      continue;
+    }
+    if (first <= 0) {
+      continue;
+    }
+    processUdpPacket(buf, first, from);
+
+    // Drain any queued burst packets immediately without sleeping.
+    uint16_t burst = 1;
+    while (burst < kMaxPacketsPerRecvBurst) {
       const int n = glowbe::udp::recv(buf, sizeof(buf), &from);
       if (n == -2) {
         udp_errors++;
@@ -232,51 +268,78 @@ void udpRecvTask(void*) {
         break;
       }
       processUdpPacket(buf, n, from);
-      packets_processed++;
+      burst++;
     }
-
-    const TickType_t idle_ticks =
-        packets_processed == 0 ? pdMS_TO_TICKS(link_economy ? kEconomyRecvIdleMs : 1) : 1;
-    vTaskDelay(idle_ticks);
   }
 }
 
 void ledDisplayTask(void*) {
-  uint8_t* const rgb = led_task_rgb;
-  const size_t n = glowbe::playout::Ring::kRgbBytes;
-  // Target 120 fps onboard. Use micros — FreeRTOS ticks are too coarse for 8ms pacing.
-  // WS2812 show alone is ~4.4ms on 60panels (147 LEDs/line).
-  constexpr uint32_t kLocalFramePeriodUs = 8333;
+  constexpr uint32_t kLocalFramePeriodUs = 16667;  // 60 fps flicker-free local orb
+  alignas(4) static uint8_t local_rgb[static_cast<size_t>(GLOWBE_LED_COUNT) * 3U];
+  alignas(4) static uint8_t dither_out[static_cast<size_t>(GLOWBE_LED_COUNT) * 3U];
+  g_dither.init();
 
   for (;;) {
+    const uint32_t now_ms = millis();
+    if (identify_until_ms != 0 && static_cast<int32_t>(identify_until_ms - now_ms) > 0) {
+      last_applied_len = 0;
+      const uint8_t pulse = ((now_ms / 150U) % 2U == 0U) ? 200 : 16;
+      for (size_t i = 0; i < sizeof(local_rgb); i += 3) {
+        local_rgb[i] = 0;
+        local_rgb[i + 1] = pulse;
+        local_rgb[i + 2] = pulse;
+      }
+      g_dither.renderFrame(local_rgb, glowbe::wire_v2::kFmtRgb888, 255,
+                           glowbe::wire_v2::kFlagSrgbLinearize, dither_out);
+      glowbe_led_write_raw_and_show(dither_out);
+      vTaskDelay(pdMS_TO_TICKS(25));
+      continue;
+    }
+
     if (glowbe::local::active()) {
-      const uint32_t frame_start_us = micros();
-      const uint32_t now_ms = millis();
-      glowbe::local::renderFrame(rgb, GLOWBE_LED_COUNT, now_ms);
-      glowbe_led_set_rgb(rgb);
-      glowbe_led_show();
-      memcpy(last_applied_rgb, rgb, n);
-      have_last_applied = true;
+      last_applied_len = 0;
+      const uint32_t start_us = micros();
+      glowbe::local::renderFrame(local_rgb, GLOWBE_LED_COUNT, now_ms);
+      g_dither.renderFrame(local_rgb, glowbe::wire_v2::kFmtRgb888, glowbe::local::brightnessU8(),
+                           glowbe::wire_v2::kFlagSrgbLinearize, dither_out);
+      glowbe_led_write_raw_and_show(dither_out);
       frames_applied++;
-      const uint32_t spent_us = micros() - frame_start_us;
-      if (spent_us < kLocalFramePeriodUs) {
-        delayMicroseconds(kLocalFramePeriodUs - spent_us);
-      } else {
-        taskYIELD();
+      const uint32_t spent = micros() - start_us;
+      if (spent < kLocalFramePeriodUs) {
+        vTaskDelay(pdMS_TO_TICKS(1));
       }
       continue;
     }
 
-    if (!g_frame_queue.pop(rgb, pdMS_TO_TICKS(20))) {
+    if (!g_frame_queue.pop(g_led_slot, pdMS_TO_TICKS(20))) {
       continue;
     }
-    if (have_last_applied && memcmp(rgb, last_applied_rgb, n) == 0) {
+    // Drain any newer queued frames immediately for minimal latency.
+    while (g_frame_queue.pop(g_next_slot, 0)) {
+      g_led_slot = g_next_slot;
+    }
+
+    const size_t payload_len =
+        g_led_slot.format == glowbe::wire_v2::kFmtRgb565
+            ? static_cast<size_t>(GLOWBE_LED_COUNT) * 2U
+            : static_cast<size_t>(GLOWBE_LED_COUNT) * 3U;
+
+    if (last_applied_len == payload_len && last_applied_format == g_led_slot.format &&
+        last_applied_brightness == g_led_slot.brightness &&
+        last_applied_flags == g_led_slot.flags &&
+        memcmp(g_led_slot.data, last_applied_buf, payload_len) == 0) {
       continue;
     }
-    glowbe_led_set_rgb(rgb);
-    glowbe_led_show();
-    memcpy(last_applied_rgb, rgb, n);
-    have_last_applied = true;
+
+    g_dither.renderFrame(g_led_slot.data, g_led_slot.format, g_led_slot.brightness,
+                         g_led_slot.flags, dither_out);
+    glowbe_led_write_raw_and_show(dither_out);
+
+    memcpy(last_applied_buf, g_led_slot.data, payload_len);
+    last_applied_len = payload_len;
+    last_applied_format = g_led_slot.format;
+    last_applied_brightness = g_led_slot.brightness;
+    last_applied_flags = g_led_slot.flags;
     frames_applied++;
   }
 }
@@ -289,27 +352,25 @@ void startWorkers() {
     Serial.println("frame queue init failed");
     return;
   }
-  if (xTaskCreatePinnedToCore(udpRecvTask, "glowbe_udp", 8192, nullptr, 2, &g_udp_task, 0) !=
+  if (xTaskCreatePinnedToCore(udpRecvTask, "glowbe_udp_v2", 8192, nullptr, 3, &g_udp_task, 0) !=
       pdPASS) {
     Serial.println("udp task create failed");
     return;
   }
-  if (xTaskCreatePinnedToCore(ledDisplayTask, "glowbe_led", 8192, nullptr, 1, &g_led_task, 1) !=
+  if (xTaskCreatePinnedToCore(ledDisplayTask, "glowbe_led_v2", 8192, nullptr, 2, &g_led_task, 1) !=
       pdPASS) {
     Serial.println("led task create failed");
     return;
   }
-  Serial.println("workers: udp=core0 led=core1");
+  Serial.println("workers v2: udp=core0(select) led=core1");
 }
 
 }  // namespace
 
 void reset() {
   assembler.reset();
-  g_playout.reset();
   g_frame_queue.reset();
-  have_last_ingested = false;
-  have_last_applied = false;
+  last_applied_len = 0;
   link_mode_request = -1;
 }
 
@@ -328,18 +389,19 @@ void bringUp() {
     return;
   }
   stream_up = true;
+  sendHelloToPeerOrBroadcast();
 }
 
 bool startMdns() {
-  if (GLOWBE_MDNS_HOSTNAME[0] == '\0') {
+  if (kMdnsHostname[0] == '\0') {
     return false;
   }
-  if (!MDNS.begin(GLOWBE_MDNS_HOSTNAME)) {
+  if (!MDNS.begin(kMdnsHostname)) {
     Serial.println("mDNS: begin failed");
     return false;
   }
   MDNS.addService("glowbe", "udp", kUdpPort);
-  Serial.printf("mDNS: %s.local (port %u)\n", GLOWBE_MDNS_HOSTNAME, kUdpPort);
+  Serial.printf("mDNS: %s.local (port %u)\n", kMdnsHostname, kUdpPort);
   return true;
 }
 
@@ -352,6 +414,7 @@ void onWifiGotIp() {
   reset();
   applyLinkEconomy(false);
   listenUdp(true);
+  sendHelloToPeerOrBroadcast();
 }
 
 void onWifiDisconnected() {
@@ -366,27 +429,20 @@ void onWifiDisconnected() {
 void service(uint32_t now_ms) {
   flushFpsWindow(now_ms);
 
-  if (glowbe::local::active()) {
-    // Keep modem awake for LOCAL refresh / mode exit while ESP renders onboard.
-    if (link_mode_request >= 0) {
-      link_mode_request = -1;
-    }
-    if (link_economy) {
-      applyLinkEconomy(false);
-    }
-    return;
-  }
-
   if (link_mode_request >= 0) {
     const bool economy = link_mode_request != 0;
     link_mode_request = -1;
     applyLinkEconomy(economy);
   }
 
-  if (!link_economy) {
-    const uint32_t anchor = last_udp_rx_ms > 0 ? last_udp_rx_ms : wifi_ready_ms;
-    if (anchor != 0 && now_ms - anchor >= kLinkEconomyAfterMs) {
+  const uint32_t anchor = last_udp_rx_ms > 0 ? last_udp_rx_ms : wifi_ready_ms;
+  if (anchor != 0 && now_ms - anchor >= fallback_timeout_ms) {
+    if (!link_economy) {
       applyLinkEconomy(true);
+    }
+    if (configured_offline_mode != glowbe::local::kModeStream && !glowbe::local::active()) {
+      glowbe::local::resetClock(now_ms);
+      glowbe::local::setMode(configured_offline_mode);
     }
   }
 }
@@ -400,9 +456,28 @@ Diag snapshotDiag() {
               assembler.incomplete_frame_aborts(),
               g_frame_queue.queue_drops(),
               udp_errors,
+              acked_ctrl_seq,
               fps_rx_x10,
               link_economy,
               link_stale};
+}
+
+void sendHelloToPeerOrBroadcast() {
+  IPAddress peer;
+  bool have_peer = false;
+  portENTER_CRITICAL(&g_peer_mux);
+  peer = last_peer;
+  have_peer = have_last_peer;
+  portEXIT_CRITICAL(&g_peer_mux);
+
+  uint8_t pkt[96] = {};
+  const uint32_t caps = glowbe::sensor::capsMask() | glowbe::wire_v2::kCapSrgbDither;
+  const size_t len = glowbe::wire_v2::encodeHello(
+      pkt, sizeof(pkt), deviceUid(), GLOWBE_LAYOUT_HASH, GLOWBE_LED_COUNT, kMaxFps, caps,
+      GLOWBE_FW_MAJOR, GLOWBE_FW_MINOR, GLOWBE_LAYOUT_ID);
+  if (len > 0) {
+    glowbe::udp::send(pkt, len, have_peer ? peer : IPAddress(255, 255, 255, 255), kStatusPort);
+  }
 }
 
 void sendStatusToPeer() {
@@ -413,29 +488,37 @@ void sendStatusToPeer() {
   have_peer = have_last_peer;
   portEXIT_CRITICAL(&g_peer_mux);
 
-  uint8_t pkt[20] = {};
-  pkt[0] = glowbe::wire::kMagic0;
-  pkt[1] = glowbe::wire::kMagic1;
-  pkt[2] = glowbe::wire::kVersion;
-  pkt[3] = 3;
-  const uint32_t fc = frames_rx;
-  pkt[4] = static_cast<uint8_t>(fc);
-  pkt[5] = static_cast<uint8_t>(fc >> 8);
-  pkt[6] = static_cast<uint8_t>(fc >> 16);
-  pkt[7] = static_cast<uint8_t>(fc >> 24);
-  pkt[8] = static_cast<uint8_t>(fps_rx_x10);
-  pkt[9] = static_cast<uint8_t>(fps_rx_x10 >> 8);
-  pkt[10] = static_cast<uint8_t>(drops);
-  pkt[11] = static_cast<uint8_t>(drops >> 8);
-  pkt[12] = static_cast<int8_t>(WiFi.RSSI());
-  pkt[13] = pkt[14] = pkt[15] = 0;
-  const uint32_t lh = GLOWBE_LAYOUT_HASH;
-  pkt[16] = static_cast<uint8_t>(lh & 0xff);
-  pkt[17] = static_cast<uint8_t>((lh >> 8) & 0xff);
-  pkt[18] = static_cast<uint8_t>((lh >> 16) & 0xff);
-  pkt[19] = static_cast<uint8_t>((lh >> 24) & 0xff);
+  uint8_t state_flags = 0;
+  if (link_economy) state_flags |= 0x01;
+  if (glowbe::local::active()) state_flags |= 0x02;
+  state_flags |= 0x04;  // low latency capable
+  state_flags |= glowbe::wire_v2::kStatusFlagSrgbDither;
+
+  uint8_t pkt[glowbe::wire_v2::kStatusSize] = {};
+  glowbe::wire_v2::encodeStatus(
+      pkt, deviceUid(), frames_rx, fps_rx_x10, static_cast<uint16_t>(drops),
+      static_cast<uint16_t>(assembler.incomplete_frame_aborts()),
+      static_cast<uint16_t>(g_frame_queue.queue_drops()), acked_ctrl_seq, last_frame_ts_us,
+      static_cast<int8_t>(WiFi.RSSI()), state_flags, 0, 0, GLOWBE_LAYOUT_HASH);
   glowbe::udp::send(pkt, sizeof(pkt), have_peer ? peer : IPAddress(255, 255, 255, 255),
                     kStatusPort);
+}
+
+void emitInputEvent(uint8_t sensor_kind, const uint8_t* payload, uint8_t payload_len) {
+  IPAddress peer;
+  bool have_peer = false;
+  portENTER_CRITICAL(&g_peer_mux);
+  peer = last_peer;
+  have_peer = have_last_peer;
+  portEXIT_CRITICAL(&g_peer_mux);
+
+  uint8_t pkt[64] = {};
+  const uint32_t seq = ++input_event_seq;
+  const size_t len = glowbe::wire_v2::encodeInputEvent(
+      pkt, sizeof(pkt), deviceUid(), seq, micros(), sensor_kind, payload, payload_len);
+  if (len > 0) {
+    glowbe::udp::send(pkt, len, have_peer ? peer : IPAddress(255, 255, 255, 255), kStatusPort);
+  }
 }
 
 }  // namespace glowbe::stream

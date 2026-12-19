@@ -1,22 +1,39 @@
 {
   "format": "glowbe-devices",
-  "version": 1,
+  "version": 2,
   "devices": [
+    {
+      "id": "01900000-0000-7000-8000-000000000000",
+      "displayName": "Virtual Sphere (60 panels)",
+      "kind": "virtual",
+      "layoutId": "geodesic-2v-60",
+      "outputFps": 60,
+      "pixelFormat": "rgb888",
+      "lowLatency": true,
+      "masterBrightness": 1.0,
+      "frontYawDeg": 0.0
+    },
     {
       "id": "01900000-0000-7000-8000-000000000002",
       "displayName": "60 panels",
+      "kind": "esp32",
       "mdnsHostname": "glowbe-60panels",
       "layoutId": "geodesic-2v-60",
       "outputFps": 120,
+      "pixelFormat": "rgb565",
+      "lowLatency": true,
       "masterBrightness": 1.0,
       "frontYawDeg": 0.0
     },
     {
       "id": "01900000-0000-7000-8000-000000000001",
       "displayName": "15 panels",
+      "kind": "esp32",
       "mdnsHostname": "glowbe-15panels",
       "layoutId": "icosahedron-15",
       "outputFps": 60,
+      "pixelFormat": "rgb888",
+      "lowLatency": true,
       "masterBrightness": 1.0,
       "frontYawDeg": 0.0
     }

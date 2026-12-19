@@ -43,10 +43,11 @@ export default defineConfig(({ mode }) => {
     server: {
       ...(allowedHosts !== undefined ? { allowedHosts } : {}),
       proxy: {
-        '/api': {
+        '/v2': {
           target: runtimeTarget,
           ws: true,
         },
+        '/mcp': runtimeTarget,
         '/health': runtimeTarget,
       },
     },
@@ -56,10 +57,11 @@ export default defineConfig(({ mode }) => {
       strictPort: true,
       ...(allowedHosts !== undefined ? { allowedHosts } : {}),
       proxy: {
-        '/api': {
+        '/v2': {
           target: runtimeTarget,
           ws: true,
         },
+        '/mcp': runtimeTarget,
         '/health': runtimeTarget,
       },
     },

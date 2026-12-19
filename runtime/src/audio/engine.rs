@@ -99,6 +99,13 @@ impl AudioEngine {
         capture::list_input_devices()
     }
 
+    pub fn is_connected(&self) -> bool {
+        self.inner
+            .lock()
+            .map(|g| g.ingest_active || (g.capture.is_some() && g.selected.is_some()))
+            .unwrap_or(false)
+    }
+
     pub fn selected_input(&self) -> Option<AudioInputDevice> {
         self.inner.lock().ok().and_then(|g| {
             if g.ingest_active {

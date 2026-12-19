@@ -11,9 +11,17 @@
 namespace {
 
 #if GLOWBE_DATA_LINES > 8
-using StripMethod = NeoEsp32I2s0X16Ws2812xMethod;
+using StripDblMux16Bus = NeoEsp32I2sMuxBus<
+    NeoEspI2sDblBuffContext<NeoEspI2sMuxMap<uint16_t, NeoEspI2sMuxBusSize16Bit4Step>>,
+    NeoEsp32I2sBusZero>;
+using StripMethod =
+    NeoEsp32I2sXMethodBase<NeoBitsSpeedWs2812x, StripDblMux16Bus, NeoBitsNotInverted>;
 #else
-using StripMethod = NeoEsp32I2s0X8Ws2812xMethod;
+using StripDblMux8Bus = NeoEsp32I2sMuxBus<
+    NeoEspI2sDblBuffContext<NeoEspI2sMuxMap<uint8_t, NeoEspI2sMuxBusSize16Bit4Step>>,
+    NeoEsp32I2sBusZero>;
+using StripMethod =
+    NeoEsp32I2sXMethodBase<NeoBitsSpeedWs2812x, StripDblMux8Bus, NeoBitsNotInverted>;
 #endif
 
 using Strip = NeoPixelBus<NeoGrbFeature, StripMethod>;
@@ -41,11 +49,23 @@ void glowbe_led_wait_ready() {
 }
 
 void glowbe_led_set_rgb(const uint8_t* rgb) {
-  glowbe::led_parallel::setRgb(g_lines, g_line_count, rgb);
+  glowbe::led_parallel::setRgbScaled(g_lines, g_line_count, rgb, 255);
+}
+
+void glowbe_led_set_rgb_scaled(const uint8_t* rgb, uint8_t brightness) {
+  glowbe::led_parallel::setRgbScaled(g_lines, g_line_count, rgb, brightness);
+}
+
+void glowbe_led_set_rgb565_scaled(const uint8_t* rgb565, uint8_t brightness) {
+  glowbe::led_parallel::setRgb565Scaled(g_lines, g_line_count, rgb565, brightness);
 }
 
 void glowbe_led_show() {
   glowbe::led_parallel::show(g_lines, g_line_count);
+}
+
+void glowbe_led_write_raw_and_show(const uint8_t* raw_rgb) {
+  glowbe::led_parallel::writeRawAndShow(g_lines, g_line_count, raw_rgb);
 }
 
 void glowbe_led_apply_rgb(const uint8_t* rgb) {
@@ -59,8 +79,8 @@ void glowbe_led_clear() {
 
 const char* glowbe_led_driver_name() {
 #if GLOWBE_DATA_LINES > 8
-  return "esp32-neopixelbus-i2s0-x16";
+  return "esp32-neopixelbus-i2s0-x16-dbl";
 #else
-  return "esp32-neopixelbus-i2s0-x8";
+  return "esp32-neopixelbus-i2s0-x8-dbl";
 #endif
 }
